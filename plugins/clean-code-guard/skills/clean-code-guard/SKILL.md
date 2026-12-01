@@ -49,9 +49,10 @@ The hook enforces these for Python. Hold other languages to the same numbers.
 | Errors | `except Exception` that returns a default. Many causes mapped to one error code. Error codes that are English sentences. | Catch the specific exception, or log its type and context before converting it. Use one code per cause, from a closed set. |
 | Names and comments | Names that describe mechanics. Comments that carry ticket or incident IDs. | Name things for what they do. Use comments to say why. Put the incident story in the commit message. |
 | Tests | Calls to private methods. `match=` on message text. A fake copied into every test file. | Test public behaviour. Assert on error codes and exception types. Keep one shared fake in `conftest.py`. |
-| Simpler | A loop that rebuilds a builtin: `for i in range(len(xs))` that only reads `xs[i]`, a loop that only appends or adds up, a loop that only searches for a match, `if c: return True` / `return False`. | `for x in xs`, `zip`, a comprehension, `sum`, `any`/`all`, `return c`. |
-| Data structure | `x in some_list` inside a loop. Counting or grouping by hand in a dict. Parallel lists. JSON, SQL or paths built by joining strings. | A set or a dict keyed by what you look up. `Counter`, `defaultdict`. One list of records. `json`, query parameters, `pathlib`. |
-| Dead code | A statement after `return` or `raise`. A variable assigned and never read. A branch that can never run. | Delete it, or move it where it runs. |
+| Simpler | A loop that rebuilds a builtin: `for i in range(len(xs))` that only reads `xs[i]`, a loop that only appends or adds up, a loop that only searches for a match, `if c: return True` / `return False`. Counting or grouping by hand in a dict. Extra steps, flags and temporaries. A wrapper that only forwards. | `for x in xs`, `zip`, a comprehension, `sum`, `any`/`all`, `return c`. `Counter`, `defaultdict`. The direct expression. Call the wrapped code. |
+| Data structure | `x in some_list` inside a loop. Parallel lists. A dict with fixed keys passed around as a record. JSON, SQL, XML or paths built by joining strings. | A set or a dict keyed by what you look up. One list of records. A dataclass. `json`, query parameters, `pathlib`. |
+| Dead code | A statement after `return` or `raise`. A variable assigned and never read. A check whose answer is already settled. A result thrown away, such as `s.strip()` on its own line. | Delete it, move it where it runs, or use the result. |
+| Names | A name or docstring that promises what the body does not do: a getter that writes, an `is_` that returns a list. | Rename it, or make the body keep the promise. |
 
 ## When the hook reports
 

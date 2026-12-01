@@ -49,15 +49,18 @@ QUESTIONS = {
         "It has an if/elif chain or several comparisons on one tag value (a string, enum member or type), so adding "
         "a case means editing this function.",
         "It has no such branching, or its branches test real conditions such as ranges, errors or empty input "
-        "rather than a tag.",
+        "rather than a tag. One membership test against a fixed group of values, such as allowed file extensions, "
+        "is a filter, not case-by-case behaviour.",
         "picks its behaviour case by case on a kind or type tag",
         "Use an Enum and a dict of handlers keyed by it, or one class per variant behind one interface."),
     "dip": Question(
         "Jev/DIP", "The function in `source` creates or imports the concrete services it depends on instead of "
         "receiving them.",
-        "Inside its logic it constructs clients, HTTP or database sessions, stores, clocks or file-system access, or "
-        "imports modules, rather than taking them as parameters or attributes.",
-        "Its collaborators arrive as parameters or attributes, or it is pure computation.",
+        "Logic inside it builds a concrete client, HTTP or database session, connection, store or clock (or imports "
+        "a module inside the function), so a caller or a test cannot hand it a different one.",
+        "Its collaborators arrive as parameters or attributes; or it is pure computation; or its whole job is one "
+        "I/O step on what it was given, such as writing a file at the path passed in; or its whole job is building "
+        "and wiring the services, as a factory or a main() does.",
         "creates the services it depends on instead of receiving them",
         "Take the client, store or clock as a parameter or constructor argument."),
     "misleading": Question(
@@ -72,13 +75,13 @@ QUESTIONS = {
         "Jev/Data structure", "The function in `source` keeps its data in a structure that does not fit how the "
         "data is used.",
         "For example: it searches a list for membership or by key inside a loop where a set or dict would answer "
-        "at once; it keeps two or more lists in step by index instead of one list of records; it counts or groups "
-        "items by hand in a dict; it builds JSON, CSV, SQL, a URL or a file path by joining strings; or it passes "
-        "a dict with fixed keys around as a record.",
+        "at once; it keeps two or more lists in step by index instead of one list of records; it builds JSON, "
+        "CSV, SQL, XML, a URL or a file path by joining strings; or it passes a dict with fixed keys around as a "
+        "record.",
         "Its lists, dicts, sets, tuples and strings fit how the data is looked up, combined and returned.",
         "keeps its data in a structure that does not fit how it is used",
-        "Use a set or a dict keyed by what you look up, one list of records instead of parallel lists, and "
-        "Counter or defaultdict for tallies.",
+        "Use a set or a dict keyed by what you look up, one list of records instead of parallel lists, a "
+        "dataclass for a record, and json, csv, pathlib or query parameters for structured text.",
         kinds={
             "list_lookup": Kind("It searches a list for membership or by key, inside a loop or again and again.",
                                 "searches a list item by item where a set or dict would answer at once",
@@ -86,11 +89,8 @@ QUESTIONS = {
             "parallel_lists": Kind("It keeps two or more lists in step by position.",
                                    "keeps parallel lists in step by index",
                                    "Keep one list of records (a dataclass or tuple per item) and loop over it."),
-            "hand_tally": Kind("It counts, sums or groups items by hand in a dict.",
-                               "counts or groups items by hand in a dict",
-                               "Use collections.Counter for counts and collections.defaultdict(list) for groups."),
-            "string_built": Kind("It builds JSON, CSV, SQL, a URL or a file path by joining or formatting strings.",
-                                 "builds structured text (JSON, CSV, SQL, a URL or a path) by joining strings",
+            "string_built": Kind("It builds JSON, CSV, SQL, XML, a URL or a file path by joining or formatting strings.",
+                                 "builds structured text (JSON, CSV, SQL, XML, a URL or a path) by joining strings",
                                  "Build a dict or list and serialize it with json or csv; use pathlib for paths, "
                                  "urllib.parse for URLs and query parameters for SQL."),
             "dict_record": Kind("It passes around a dict with fixed, known keys as a record.",
@@ -98,24 +98,26 @@ QUESTIONS = {
                                 "Make the record a dataclass or TypedDict, so its fields are named and checked."),
         },
         kind_instructions="Which data-structure problem does the function in `source` have, if it has one?",
-        covered_by=("list_lookup", "hand_count", "hand_group")),
+        covered_by=("list_lookup",)),
     "simpler": Question(
         "Jev/Simpler", "The function in `source` takes a longer path to its result than Python needs.",
-        "A clearly shorter, direct version exists: a builtin or standard-library function (sum, any, all, max, "
-        "sorted, enumerate, zip, dict.get, str.join, Counter, itertools, pathlib, json...) already does what a "
-        "hand-written loop here does, or the function has needless steps, flags, temporary variables, type "
-        "conversions or wrapper layers.",
-        "It is about as direct as its job allows, and it already uses the builtins and library functions that fit.",
+        "With the same kinds of containers, a clearly shorter direct version exists: a builtin, a comprehension or "
+        "a standard-library function (sum, any, all, max, sorted, enumerate, zip, dict.get, str methods, Counter, "
+        "defaultdict, itertools...) already does what a hand-written loop here does, or the function has needless "
+        "steps, flags, temporary variables, type conversions or wrapper layers.",
+        "It is about as direct as its job allows with the containers it uses, and it already uses the builtins and "
+        "library functions that fit. Swapping a list for a set or dict, parallel lists for records, or text for "
+        "json or pathlib is a separate question about data structure, not this one.",
         "takes a longer path than Python needs",
         "Write the direct version, with the builtin or library function that already does this.",
         kinds={
-            "builtin": Kind("A builtin such as sum, any, all, min, max, sorted, enumerate, zip or reversed does what "
-                            "a hand-written loop does.",
-                            "re-implements a builtin with a hand-written loop",
-                            "Replace the loop with the builtin that does it: sum, any, all, min, max, sorted, "
-                            "enumerate or zip."),
-            "stdlib": Kind("A standard-library module (collections, itertools, functools, pathlib, json, csv, "
-                           "datetime, textwrap, shutil...) does what the code does by hand.",
+            "builtin": Kind("A builtin or a comprehension (sum, any, all, min, max, sorted, enumerate, zip, "
+                            "reversed, a list or dict comprehension) does what a hand-written loop does.",
+                            "re-implements a builtin or a comprehension with a hand-written loop",
+                            "Replace the loop with the builtin or comprehension that does it: sum, any, all, min, "
+                            "max, sorted, enumerate, zip, or [... for ...]."),
+            "stdlib": Kind("A standard-library tool (Counter or defaultdict for tallies and groups, itertools, "
+                           "functools, os.path, textwrap, datetime, shutil...) does what the code does by hand.",
                            "re-implements something the standard library already does",
                            "Call the standard-library function that does this instead of re-implementing it."),
             "detour": Kind("It takes extra steps: temporary variables, flags, type conversions or repeated work that "
@@ -127,7 +129,7 @@ QUESTIONS = {
                           "Remove the layer and call the code it wraps directly."),
         },
         kind_instructions="In what way does the function in `source` take a longer path than needed, if it does?",
-        covered_by=("range_len", "loop_build", "loop_any", "bool_return"),
+        covered_by=("range_len", "loop_build", "loop_any", "bool_return", "hand_count", "hand_group"),
         yields_to=("structure", "dead_logic")),
     "dead_logic": Question(
         "Jev/Dead logic", "Some logic in the function in `source` can never have an effect.",
@@ -139,19 +141,18 @@ QUESTIONS = {
         "has logic that can never have an effect",
         "Delete the logic that does nothing, or fix it so it does what was meant.",
         kinds={
-            "never_runs": Kind("A branch or condition can never be true, or is always true, given the code before it.",
-                               "has a branch that can never run, or a condition that is always true",
-                               "Delete the branch that cannot run, or fix its condition if it was meant to run."),
-            "contradiction": Kind("Two branches contradict each other, or one step undoes another.",
-                                  "has steps that contradict or undo each other",
-                                  "Keep the step that is right and delete the one it contradicts."),
-            "repeated_check": Kind("A check is repeated after it was already settled.",
-                                   "repeats a check that was already settled",
-                                   "Check once and drop the repeated test."),
-            "unused_result": Kind("A computed value or a call's result is never used, or is overwritten before use.",
-                                  "computes a value that is never used",
-                                  "Use the value where it was meant to go (assign the result of calls such as "
-                                  "`s.strip()`), or delete the computation."),
+            "check_never_matters": Kind(
+                "A condition or check whose answer is already settled by the code before it: it can never be true, "
+                "is always true, or repeats an earlier check.",
+                "has a check or branch whose outcome is already settled, so it can never matter",
+                "Delete the check or branch that cannot matter, or fix its condition if it was meant to test "
+                "something else."),
+            "work_thrown_away": Kind(
+                "A step whose result is thrown away, overwritten or undone before anything uses it, such as "
+                "`s.strip()` on its own line, a value replaced before it is read, or a change reversed later.",
+                "does work whose result is thrown away, overwritten or undone",
+                "Use the result where it was meant to go (assign calls such as `s.strip()`), or delete the step "
+                "that is thrown away or undone."),
         },
         kind_instructions="What kind of logic with no effect does the function in `source` have, if it has some?",
         covered_by=("unreachable", "unused")),

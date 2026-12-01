@@ -22,7 +22,7 @@ EMPTY_VALUES = {"[]": "list", "list()": "list", "set()": "set", "{}": "dict", "d
                 "0": "number", "0.0": "number", "''": "str"}  # by their code, as ast.unparse writes it
 SHORT = 60
 TAGS = {"range_len": "Simpler", "loop_build": "Simpler", "loop_any": "Simpler", "bool_return": "Simpler",
-        "list_lookup": "Data structure", "hand_count": "Data structure", "hand_group": "Data structure",
+        "hand_count": "Simpler", "hand_group": "Simpler", "list_lookup": "Data structure",
         "unreachable": "Dead code", "unused": "Dead code"}
 # A loop that only grows a value: what it does, the one expression that builds it, and the shortcut when each
 # item goes in unchanged.
