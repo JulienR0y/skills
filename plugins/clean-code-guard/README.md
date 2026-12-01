@@ -166,26 +166,54 @@ and Jev judges that code as if it were the test's own.
 
 A changed function is reported only when its answer crossed a threshold that its old version stayed under.
 
+The layer asks the pinned model `jev-1.14.0`, the version the thresholds were calibrated on. Recalibrate before you
+move to a newer model.
+
 ## Calibrate the Jev layer
 
-A Jev question only gives notes until calibration shows that it is precise enough to block. Calibration needs a
-codebase you know well.
+A Jev question gives a note or a problem only from the thresholds that calibration found precise enough. The
+current thresholds, measured on 432 labelled functions:
+
+| Question | Note from | Problem from | Development set: hits, precision, recall at the problem threshold | Held-out set |
+|---|---|---|---|---|
+| `ocp` | 0.5 | 0.8 | 34 hits, 91%, 100% | 10 hits, 100% |
+| `dip` | 0.5 | 0.7 | 22 hits, 100%, 73% | 8 hits, 100% |
+| `dead_logic` | 0.6 | 0.7 | 33 hits, 94%, 97% | 10 hits, 90% |
+| `misleading` | 0.6 | 0.7 | 28 hits, 100%, 90% | 6 hits, 100% |
+| `simpler` | 0.8 | 0.8 | 33 hits, 97%, 78% | 11 hits, 91% |
+| `srp` | 0.7 | 0.8 | 22 hits, 100%, 58% | 6 hits, 100% |
+| `structure` | 0.6 | none | notes only: 34 hits, 82%, 85% at 0.6 | 11 hits, 82% |
+
+`structure` reached 95% at 0.8 on the development set, but only 4 held-out functions reached that threshold, too few
+to confirm it, so it gives notes only. `scripts/jev_calibration.json` holds the full tables, with a 95% lower bound
+for each precision and how often Jev named the right kind (structure 40 of 41, simpler 32 of 34, dead logic 41 of 41
+when it was confident).
+
+The labelled functions are in `calibration/*.txt`. Each one is written for calibration, labelled yes or no on every
+question, with the reason on its `why:` line. `holdout.txt` (90 functions) was labelled before any Jev answer for it
+was seen and is never relabelled; the other files (342 functions) are the development set, where 19 labels were
+corrected after review, each with its reason.
 
 ```bash
-python3 <plugin>/scripts/jev_calibrate.py label <repo> <commit> labels.json
-python3 <plugin>/scripts/jev_calibrate.py run labels.json
+python3 <plugin>/scripts/jev_calibrate.py check            # offline: are the fixtures well formed and balanced?
+python3 <plugin>/scripts/jev_calibrate.py run              # asks Jev about every fixture, writes jev_calibration.json
+python3 <plugin>/scripts/jev_calibrate.py run labels.json  # adds functions labelled from a repository of yours
 ```
 
-`label` works offline. It picks functions from the repository and labels them from measured facts:
+`run` sends only the fixtures in this repository, plus any label file you add. Answers are cached per question, so
+a rerun asks only what changed, and it stops before sending anything when it would need more than 2,000 requests.
+For each question, thresholds are chosen on the development set: a problem from the lowest threshold, 0.7 or above,
+where at least 15 functions reach it and at least 90% of them are right; a note from the lowest threshold where at
+least 15 reach it and at least 80% are right; otherwise the question stays silent. With 15 hits all right, the 95%
+lower bound on precision (Wilson) is about 0.8; the old minimum of 5 hits only bounded it at 0.57. The held-out set then checks the
+choice: a problem threshold stays only if at least 5 held-out functions reach it and at least 90% of them are right,
+and a note threshold goes if at least 5 reach it and fewer than 80% are right.
 
-- SRP: a function of 150 or more lines with 15 or more `if` statements does more than one job.
-- OCP: a function that compares the same string 3 or more times branches on a tag.
-- DIP: a function that imports inside itself and constructs a class builds its own dependencies.
-- Small pure helpers of 8 to 25 lines are the clean examples.
+`simpler` and `misleading` are measured, and reported, only where the more specific questions they yield to stay
+quiet: code with dead logic or the wrong container is also a longer path, and a broken docstring promise is usually
+a dead-logic bug.
 
-`run` sends those functions to TypeSafe. It writes `scripts/jev_calibration.json` with the thresholds and counts. A
-question may block at the lowest threshold of 0.9, 0.95 or 0.98 where at least 90% of its hits are correct, with
-at least 5 hits. The naming question has no automatic labels, so it never blocks.
-
-The label file contains the source code of the calibrated repository. `.gitignore` keeps `*labels*.json` out of
-commits. Commit only `jev_calibration.json`.
+`label` works offline and adds functions from a repository you know, labelled from measured facts: SRP when a
+function has 150 or more lines and 15 or more `if` statements, OCP when it compares the same string 3 or more times,
+DIP when it imports inside itself and constructs a class, and small pure helpers of 8 to 25 lines as clean examples.
+The label file contains that repository's source code; `.gitignore` keeps `*labels*.json` out of commits.

@@ -1,40 +1,119 @@
-"""Calibrate the Jev layer: decide which questions may block, and at what threshold.
+"""Calibrate the Jev layer: decide which questions may give notes or block, and at what threshold.
 
-  python jev_calibrate.py label <repo> <rev> <labels.json>   build a labelled set from a repo (no network)
-  python jev_calibrate.py run <labels.json>                  ask Jev about each function (sends source to
-                                                             api.typesafe.ai) and write jev_calibration.json
+  python jev_calibrate.py check                      parse the fixtures and count their labels (no network)
+  python jev_calibrate.py run [labels.json ...]      ask Jev about every fixture, plus any extra label files,
+                                                     and write jev_calibration.json
+  python jev_calibrate.py label <repo> <rev> <out>   extra labels from a repository's syntax facts (no network)
 
-Labels come from measured syntax facts, not opinion: SRP positives are functions of 150+ lines with 15+ ifs;
-OCP positives compare one string 3+ times; DIP positives import inside the function and construct a
-capitalised class. Negatives are small pure helpers (8 to 25 lines, at most 2 ifs, no I/O, no construction).
-The naming question has no automatic labels, so it never blocks. A question may block at the lowest
-threshold in THRESHOLDS where precision is at least 90% over at least MIN_HITS hits. Its note threshold is
-the lowest in NOTE_THRESHOLDS with the same precision that still finds at least half the positives;
-otherwise the default note threshold stays.
+The fixtures in ../calibration/*.txt are functions written for calibration, each labelled yes or no on every
+question with a written reason. `run` sends them to api.typesafe.ai, so it sends only code from this repository,
+plus whatever label files you add. It stops before sending anything when more than MAX_CALLS requests would be
+needed; answers are cached per question, so a rerun only asks what changed.
+
+For each question, over every labelled function:
+- it may block at the lowest threshold in GRID, from MIN_BLOCK up, where at least BLOCK_PRECISION of its hits are
+  right and it has at least MIN_HITS hits;
+- it gives notes from the lowest threshold where at least NOTE_PRECISION of at least MIN_HITS hits are right;
+- with neither, it stays silent.
+A question that yields to others (see jev_questions.py) is measured only on functions where those stay quiet,
+since that is the only place the hook reports it.
+
+Thresholds are chosen on every fixture file except HOLDOUT, whose labels were written before any Jev answer for
+them was seen. The held-out functions then check the choice: a block threshold stays only when at least
+HOLDOUT_MIN_HITS held-out functions reach it and at least BLOCK_PRECISION of them are right; a note threshold
+goes when at least HOLDOUT_MIN_HITS reach it and fewer than NOTE_PRECISION are right.
+MIN_HITS is 15: with 15 hits all right, the 95% Wilson lower bound on precision is about 0.80 (0.796), while 5
+hits all right (the old minimum) only bound it at 0.57.
+
+`label` derives labels from syntax facts in a repository you know: SRP positives are functions of 150+ lines with
+15+ ifs; OCP positives compare one string 3+ times; DIP positives import inside the function and construct a
+capitalised class; negatives are small pure helpers. Its label files hold that repository's source, so
+.gitignore keeps `*labels*.json` out of commits.
 """
 from __future__ import annotations
 
 import ast
 import hashlib
 import json
+import math
+import re
 import subprocess
 import sys
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import jev_review
+from jev_questions import QUESTIONS
 from smell_rules import functions, literal_compares, parse
 
-THRESHOLDS = (0.9, 0.95, 0.98)
-NOTE_THRESHOLDS = (0.5, 0.6, 0.7, 0.8)
-NOTE_MIN_RECALL = 0.5
-PRECISION = 0.9
-MIN_HITS = 5
+FIXTURES = Path(__file__).resolve().parents[1] / "calibration"
+GRID = (0.5, 0.6, 0.7, 0.8, 0.85, 0.9, 0.95, 0.98)
+MIN_BLOCK = 0.7
+BLOCK_PRECISION = 0.9
+NOTE_PRECISION = 0.8
+MIN_HITS = 15
+HOLDOUT = "holdout.txt"
+HOLDOUT_MIN_HITS = 5
+MAX_CALLS = 2000
+YES = re.compile(r"(\w+)(?:\((\w+)\))?")
 PER_QUESTION = 15
 NEGATIVES = 20
 IO_CALLS = {"open", "read_text", "write_text", "read_bytes", "write_bytes", "urlopen", "post", "put_object",
             "get_object", "invoke", "to_thread"}
 
+
+# ---- fixtures ----------------------------------------------------------------------------------
+
+def parse_fixture(block: str, file: str) -> dict:
+    """One `### name` block: a `yes:` line (questions, each with an optional kind), a `why:` line, then the code."""
+    head, _, code = block.partition("\n\n")
+    name, *fields = head.splitlines()
+    meta = dict(line.split(": ", 1) for line in fields)
+    yes = {} if meta["yes"].strip() == "none" else dict(YES.findall(meta["yes"]))
+    return {"file": file, "function": name.strip(), "source": code.strip("\n"), "why": meta["why"],
+            "labels": {q: q in yes for q in QUESTIONS}, "kinds": {q: kind for q, kind in yes.items() if kind},
+            "unknown": sorted(yes.keys() - QUESTIONS.keys())}
+
+
+def read_fixtures(folder: Path = FIXTURES) -> list[dict]:
+    return [parse_fixture(block, path.name) for path in sorted(folder.glob("*.txt"))
+            for block in path.read_text(encoding="utf-8").split("\n### ")[1:]]
+
+
+def fixture_problems(items: list[dict]) -> list[str]:
+    """What makes a fixture unusable: bad labels, code that does not parse, or a function too short to be sent."""
+    problems = [f"{i['function']}: unknown question {q}" for i in items for q in i["unknown"]]
+    problems += [f"{i['function']}: {q} has no kind {k}" for i in items for q, k in i["kinds"].items()
+                 if q in QUESTIONS and k not in QUESTIONS[q].kinds]
+    problems += [f"{name}: defined {n} times" for name, n in Counter(i["function"] for i in items).items() if n > 1]
+    for item in items:
+        try:
+            tree = ast.parse(item["source"])
+        except SyntaxError as exc:
+            problems.append(f"{item['function']}: {exc.msg} at line {exc.lineno}")
+            continue
+        defined = [n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+        if defined != [item["function"]] or len(item["source"].splitlines()) < jev_review.MIN_LINES:
+            problems.append(f"{item['function']}: must be one function of {jev_review.MIN_LINES}+ lines, found {defined}")
+    return problems
+
+
+def label_counts(items: list[dict]) -> str:
+    """One line per question: how many fixtures are labelled yes and no."""
+    yes = {q: sum(i["labels"][q] for i in items) for q in QUESTIONS}
+    return "\n".join(f"  {q:11} yes {n:3}  no {len(items) - n:3}" for q, n in yes.items())
+
+
+def check_fixtures() -> int:
+    items = read_fixtures()
+    problems = fixture_problems(items)
+    print("\n".join(problems) or f"{len(items)} fixtures, all well formed.")
+    print(label_counts(items))
+    return 1 if problems else 0
+
+
+# ---- labels from a repository (optional extra evidence) ----------------------------------------
 
 def tracked_python(repo: str, rev: str) -> list[str]:
     out = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--name-only", rev], capture_output=True, text=True, check=True)
@@ -109,61 +188,127 @@ def label(repo: str, rev: str, out: str) -> int:
     return 0
 
 
+# ---- measuring ---------------------------------------------------------------------------------
+
+def wilson_low(right: int, n: int, z: float = 1.96) -> float | None:
+    """The 95% lower confidence bound on a precision of right/n."""
+    if not n:
+        return None
+    p = right / n
+    centre = p + z * z / (2 * n)
+    spread = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    return (centre - spread) / (1 + z * z / n)
+
+
 def precision_table(rows: list[tuple[float, bool]]) -> dict[str, dict]:
+    positives = sum(truth for _, truth in rows)
     table = {}
-    for t in NOTE_THRESHOLDS + THRESHOLDS:
-        hits = [label for p, label in rows if p >= t]
-        positives = sum(label for _, label in rows)
+    for t in GRID:
+        hits = [truth for p, truth in rows if p >= t]
         table[str(t)] = {"hits": len(hits), "precision": sum(hits) / len(hits) if hits else None,
+                         "precision_low95": wilson_low(sum(hits), len(hits)),
                          "recall": sum(hits) / positives if positives else None}
     return table
 
 
-def precise(row: dict) -> bool:
-    return row["hits"] >= MIN_HITS and row["precision"] is not None and row["precision"] >= PRECISION
+def lowest(table: dict[str, dict], precision: float, start: float = 0.0) -> float | None:
+    """The lowest threshold from `start` with at least MIN_HITS hits and the given precision."""
+    return next((t for t in GRID if t >= start and table[str(t)]["hits"] >= MIN_HITS
+                 and table[str(t)]["precision"] >= precision), None)
 
 
-def block_threshold(table: dict[str, dict]) -> float | None:
-    return next((t for t in THRESHOLDS if precise(table[str(t)])), None)
+def kind_accuracy(items: list[dict], answers: list[dict], question: str) -> dict:
+    """How often Jev's kind matches the labelled kind, over positives with a labelled kind."""
+    pairs = [(i["kinds"][question], a.get(question + jev_review.KIND)) for i, a in zip(items, answers)
+             if i.get("kinds", {}).get(question) and isinstance(a.get(question + jev_review.KIND), dict)]
+    confident = [(want, got["choice"]) for want, got in pairs if got["confidence"] >= jev_review.KIND_CONFIDENCE]
+    return {"labelled": len(pairs), "confident": len(confident), "right_when_confident": sum(w == g for w, g in confident),
+            "right_overall": sum(want == got["choice"] for want, got in pairs)}
 
 
-def note_threshold(table: dict[str, dict]) -> float:
-    found = (t for t in NOTE_THRESHOLDS if precise(table[str(t)]) and (table[str(t)]["recall"] or 0) >= NOTE_MIN_RECALL)
-    return next(found, jev_review.DEFAULT_GATE["note"])
+def yields_here(answers: dict, question: str, gates: dict[str, dict]) -> bool:
+    """A question `question` yields to fires on these answers, so the hook would not report `question`."""
+    levels = [(y, jev_review.lowest_level(gates[y])) for y in QUESTIONS[question].yields_to if y in gates]
+    return any(level is not None and answers.get(y, 0.0) >= level for y, level in levels)
 
 
-def run(labels_file: str) -> int:
-    if not jev_review.enabled():
-        print("Set TYPESAFE_API_KEY first, and do not set CLEAN_CODE_JEV=0.", file=sys.stderr)
-        return 2
-    data = json.loads(Path(labels_file).read_text(encoding="utf-8"))
-    cache, rows = jev_review.AnswerCache(), {name: [] for name in jev_review.QUESTIONS}
-    answered = 0
-    for item in data["items"]:
-        answer = cache.ask(item["source"], item["function"]) or {}
-        answered += bool(answer)
-        for question, truth in item["labels"].items():
-            if question in answer:
-                rows[question].append((answer[question], truth))
+def choose_gates(items: list[dict], answers: list[dict]) -> tuple[dict, dict, dict]:
+    """Evidence and gates per question, plus how many functions each was measured on."""
+    evidence, gates, measured = {}, {}, {}
+    for q in sorted(QUESTIONS, key=lambda name: bool(QUESTIONS[name].yields_to)):  # the specific ones first
+        rows = [(a[q], i["labels"][q]) for i, a in zip(items, answers)
+                if q in a and q in i["labels"] and not yields_here(a, q, gates)]
+        if rows:
+            evidence[q] = precision_table(rows)
+            gates[q] = {"note": lowest(evidence[q], NOTE_PRECISION), "block": lowest(evidence[q], BLOCK_PRECISION, MIN_BLOCK)}
+            measured[q] = {"functions": len(rows), "positives": sum(truth for _, truth in rows)}
+    return evidence, gates, measured
+
+
+def confirm(items: list[dict], answers: list[dict], gates: dict[str, dict]) -> dict[str, dict]:
+    """The gates checked on held-out functions: a block must be confirmed, a note must not be refuted."""
+    report = {}
+    for q, gate in gates.items():
+        rows = [(a[q], i["labels"][q]) for i, a in zip(items, answers) if q in a and not yields_here(a, q, gates)]
+        table = precision_table(rows)
+        seen = {level: table[str(gate[level])] for level in ("note", "block") if gate[level] is not None}
+        confirmed = "block" in seen and seen["block"]["hits"] >= HOLDOUT_MIN_HITS \
+            and seen["block"]["precision"] >= BLOCK_PRECISION
+        refuted = "note" in seen and seen["note"]["hits"] >= HOLDOUT_MIN_HITS and seen["note"]["precision"] < NOTE_PRECISION
+        report[q] = {"checked": seen, "gate": {"note": None if refuted else gate["note"],
+                                               "block": gate["block"] if confirmed else None}}
+    return report
+
+
+def ask_all(items: list[dict], cache: jev_review.AnswerCache) -> list[dict] | None:
+    """Jev's answers for every item, or None when the run would exceed MAX_CALLS."""
+    needed = sum(bool(cache.missing(i["source"], i["function"])) for i in items)
+    if needed > MAX_CALLS:
+        print(f"{needed} requests needed, more than MAX_CALLS={MAX_CALLS}; nothing sent.", file=sys.stderr)
+        return None
+    print(f"{len(items)} functions, {needed} not cached: sending {needed} requests.", file=sys.stderr)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        answers = list(pool.map(lambda i: cache.ask(i["source"], i["function"]) or {}, items))
     cache.save()
-    if not answered:
+    return answers
+
+
+def run(extra: list[str]) -> int:
+    if not jev_review.enabled():
+        print("Configure a TypeSafe key first (see README), and do not set CLEAN_CODE_JEV=0.", file=sys.stderr)
+        return 2
+    items = read_fixtures() + [i for name in extra for i in json.loads(Path(name).read_text(encoding="utf-8"))["items"]]
+    cache = jev_review.AnswerCache()
+    answers = ask_all(items, cache)
+    if answers is None:
+        return 1
+    calls = cache.calls
+    if not any(answers):
         print("Jev answered none of the functions; calibration file left unchanged.", file=sys.stderr)
         return 1
-    evidence = {q: precision_table(r) for q, r in rows.items() if r}
-    gates = {q: {"note": note_threshold(t), "block": block_threshold(t)} for q, t in evidence.items()}
-    # Counts and thresholds only: this file is committed, and the calibrated codebase may be private.
-    report = {"model": jev_review.MODEL, "functions": len(data["items"]), "answered": answered,
-              "gates": gates, "evidence": evidence}
-    jev_review.CALIBRATION.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"gates": gates, "evidence": evidence}, indent=2))
+    dev = [(i, a) for i, a in zip(items, answers) if i["file"] != HOLDOUT]
+    held = [(i, a) for i, a in zip(items, answers) if i["file"] == HOLDOUT]
+    evidence, chosen, measured = choose_gates([i for i, _ in dev], [a for _, a in dev])
+    holdout = confirm([i for i, _ in held], [a for _, a in held], chosen)
+    gates = {q: checked["gate"] for q, checked in holdout.items()}
+    kinds = {q: kind_accuracy(items, answers, q) for q in QUESTIONS if QUESTIONS[q].kinds}
+    # Counts and thresholds only: this file is committed, and extra label files may hold private code.
+    report = {"model": jev_review.MODEL, "functions": len(items), "answered": sum(map(bool, answers)),
+              "min_hits": MIN_HITS, "measured_on": measured,
+              "chosen_on_development_set": chosen, "holdout": {q: c["checked"] for q, c in holdout.items()},
+              "gates": gates, "kinds": kinds, "evidence": evidence}
+    jev_review.CALIBRATION.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
+    print(json.dumps({"requests_sent": calls, "chosen": chosen, "gates": gates, "kinds": kinds}, indent=2))
     return 0
 
 
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["check"]:
+        return check_fixtures()
+    if argv[:1] == ["run"]:
+        return run(argv[1:])
     if argv[:1] == ["label"] and len(argv) == 4:
         return label(*argv[1:])
-    if argv[:1] == ["run"] and len(argv) == 2:
-        return run(argv[1])
     print(__doc__)
     return 2
 

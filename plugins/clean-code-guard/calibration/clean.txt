@@ -1,0 +1,445 @@
+Ordinary, clean functions and test functions: every question must answer no.
+
+Format: `### <function name>`, `yes: none`, `why:`, a blank line, then the code.
+They are the everyday code an agent writes, so a question that fires on them is noise. The test functions hold
+code inside strings, which a question must not judge as the function's own code.
+Code here is written for calibration only and is never run.
+
+### slugify
+yes: none
+why: a direct normalisation with the standard library.
+
+def slugify(title, max_length=60):
+    """URL slug for a title: lower case, ASCII, words joined by hyphens."""
+    ascii_title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode("ascii")
+    words = re.findall(r"[a-z0-9]+", ascii_title.lower())
+    slug = "-".join(words)
+    if not slug:
+        raise ValueError(f"{title!r} has no usable characters")
+    return slug[:max_length].rstrip("-")
+
+### upload_in_parts
+yes: none
+why: one job, collaborators passed in, direct loop with real work per chunk.
+
+def upload_in_parts(storage, key, stream, part_size):
+    """Upload a stream as a multipart object; return the number of parts."""
+    upload = storage.start_multipart(key)
+    number = 0
+    while chunk := stream.read(part_size):
+        number += 1
+        storage.upload_part(upload, number, chunk)
+    storage.complete_multipart(upload)
+    return number
+
+### parse_duration
+yes: none
+why: a small parser with a table of units.
+
+def parse_duration(text):
+    """Seconds in a duration such as '1h30m' or '45s'."""
+    matches = re.findall(r"(\d+)([hms])", text.strip().lower())
+    if not matches or "".join(n + u for n, u in matches) != text.strip().lower():
+        raise ValueError(f"not a duration: {text!r}")
+    seconds = sum(int(number) * UNIT_SECONDS[unit] for number, unit in matches)
+    if seconds == 0:
+        raise ValueError("duration must be positive")
+    return seconds
+
+### merge_settings
+yes: none
+why: a recursive merge with a clear base case.
+
+def merge_settings(base, override):
+    """`base` updated with `override`, merging nested dicts."""
+    merged = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = merge_settings(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+### paginate
+yes: none
+why: computes one page and its metadata.
+
+def paginate(items, page, per_page):
+    """One page of items with the total page count."""
+    # pages are numbered from 1, as in the URL
+    if page < 1 or per_page < 1:
+        raise ValueError("page and per_page start at 1")
+    pages = max(1, math.ceil(len(items) / per_page))
+    start = (page - 1) * per_page
+    return Page(items=items[start:start + per_page], page=page, pages=pages, total=len(items))
+
+### backoff_delays
+yes: none
+why: a small pure function of its inputs.
+
+def backoff_delays(attempts, base, cap):
+    """The wait before each retry: exponential, capped, with no jitter."""
+    if attempts < 0:
+        raise ValueError("attempts must not be negative")
+    if base <= 0 or cap < base:
+        raise ValueError("need 0 < base <= cap")
+    delays = [min(cap, base * 2 ** attempt) for attempt in range(attempts)]
+    return delays
+
+### invoice_number
+yes: none
+why: formats an identifier from its parts.
+
+def invoice_number(year, sequence, prefix="INV"):
+    """Invoice number such as INV-2026-000123."""
+    # the format is fixed by the accounting system
+    if sequence < 1:
+        raise ValueError("sequence starts at 1")
+    if not 2000 <= year <= 2100:
+        raise ValueError(f"implausible year {year}")
+    return f"{prefix}-{year}-{sequence:06d}"
+
+### lines_total
+yes: none
+why: a direct sum with a guard.
+
+def lines_total(lines):
+    """Sum of price times quantity over order lines."""
+    # credit lines carry negative prices
+    # quantities are whole numbers, prices are Decimal
+    total = sum((line.unit_price * line.quantity for line in lines), Decimal(0))
+    if total < 0:
+        raise ValueError("lines add up to a negative total")
+    return total.quantize(Decimal("0.01"))
+
+### read_jsonl
+yes: none
+why: a thin adapter that reads the file it was given, one record per line.
+
+def read_jsonl(path):
+    """Records from a JSON Lines file, skipping blank lines."""
+    records = []
+    with open(path, encoding="utf-8") as handle:
+        for number, line in enumerate(handle, 1):
+            if line.strip():
+                try:
+                    records.append(json.loads(line))
+                except json.JSONDecodeError as error:
+                    raise ValueError(f"{path}:{number}: {error.msg}") from None
+    return records
+
+### get
+yes: none
+why: a repository method using its injected connection.
+
+def get(self, user_id):
+    """The user with this id, or None."""
+    row = self.connection.execute(
+        "SELECT id, email, name, active FROM users WHERE id = ?", (user_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    return User(id=row[0], email=row[1], name=row[2], active=bool(row[3]))
+
+### weighted_choice
+yes: none
+why: the random source is passed in.
+
+def weighted_choice(options, weights, rng):
+    """One option, chosen with probability proportional to its weight."""
+    # rng is a random.Random, seeded in tests
+    if len(options) != len(weights) or not options:
+        raise ValueError("need one weight per option")
+    if any(weight < 0 for weight in weights):
+        raise ValueError("weights must not be negative")
+    return rng.choices(options, weights=weights, k=1)[0]
+
+### human_size
+yes: none
+why: a short loop over unit names with an early return.
+
+def human_size(size):
+    """A byte count written with a binary unit, such as '1.5 MiB'."""
+    if size < 0:
+        raise ValueError("size must not be negative")
+    if size < 1024:
+        return f"{size} B"
+    exponent = min(int(math.log(size, 1024)), len(BINARY_UNITS) - 1)
+    value = size / 1024 ** exponent
+    return f"{value:.1f} {BINARY_UNITS[exponent]}"
+
+### get_or_load
+yes: none
+why: a read-through cache with injected cache and loader.
+
+def get_or_load(cache, key, loader, ttl):
+    """The cached value for `key`, loading and caching it when missing."""
+    value = cache.get(key)
+    if value is not None:
+        return value
+    value = loader(key)
+    if value is not None:
+        cache.set(key, value, ttl=ttl)
+    return value
+
+### mask_card_number
+yes: none
+why: a direct string operation.
+
+def mask_card_number(number):
+    """A card number with all but the last four digits hidden."""
+    # shown on receipts and in the account page
+    digits = number.replace(" ", "")
+    if not digits.isdigit() or not 12 <= len(digits) <= 19:
+        raise ValueError("not a card number")
+    masked = "*" * (len(digits) - 4) + digits[-4:]
+    return " ".join(masked[i:i + 4] for i in range(0, len(masked), 4))
+
+### next_run
+yes: none
+why: computes the next run time from a given moment.
+
+def next_run(after, hour, minute):
+    """The next time at hour:minute strictly after `after`."""
+    candidate = after.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if candidate <= after:
+        candidate += timedelta(days=1)
+    if candidate.tzinfo is None:
+        raise ValueError("`after` must be timezone-aware")
+    return candidate
+
+### apply_deposit
+yes: none
+why: a method that applies one event to the aggregate it belongs to.
+
+def apply_deposit(self, event):
+    """Add a deposit to the account balance."""
+    if event.amount <= 0:
+        raise ValueError("deposits must be positive")
+    if event.account_id != self.id:
+        raise ValueError("event is for another account")
+    self.balance += event.amount
+    self.version += 1
+    return self.balance
+
+### runs
+yes: none
+why: uses itertools.groupby for runs.
+
+def runs(values):
+    """(value, length) for each run of equal consecutive values, and the longest length."""
+    if not values:
+        return []
+    grouped = itertools.groupby(values)
+    result = [(value, sum(1 for _ in group)) for value, group in grouped]
+    longest = max(length for _, length in result)
+    return result, longest
+
+### normalise_email
+yes: none
+why: a direct normalisation with a guard.
+
+def normalise_email(address):
+    """Lower-case e-mail address without surrounding spaces."""
+    cleaned = address.strip().lower()
+    local, at, domain = cleaned.partition("@")
+    if not at or not local or "." not in domain:
+        raise ValueError(f"not an e-mail address: {address!r}")
+    domain = DOMAIN_ALIASES.get(domain, domain)
+    if len(local) > 64:
+        raise ValueError("the part before @ is too long")
+    return f"{local}@{domain}"
+
+### p95_latency
+yes: none
+why: uses the standard library for the statistic.
+
+def p95_latency(samples):
+    """95th percentile of latency samples in milliseconds."""
+    if len(samples) < 20:
+        raise ValueError("need at least 20 samples")
+    cuts = statistics.quantiles(samples, n=20)
+    value = cuts[-1]
+    if value < 0:
+        raise ValueError("negative latency")
+    return round(value, 1)
+
+### project_from_payload
+yes: none
+why: turns a validated payload into a dataclass.
+
+def project_from_payload(payload, owner_id):
+    """A Project from an API payload."""
+    name = payload.get("name", "").strip()
+    if not name:
+        raise ValidationError("name is required")
+    visibility = Visibility(payload.get("visibility", "private"))
+    tags = tuple(sorted({tag.strip().lower() for tag in payload.get("tags", []) if tag.strip()}))
+    return Project(name=name, owner_id=owner_id, visibility=visibility, tags=tags)
+
+### timed
+yes: none
+why: a context manager that times a block with an injected clock and metrics.
+
+@contextmanager
+def timed(metrics, name, clock):
+    """Record how long the block takes under `name`."""
+    started = clock()
+    try:
+        yield
+    finally:
+        elapsed = clock() - started
+        metrics.timing(name, elapsed * 1000)
+        metrics.increment(f"{name}.count")
+
+### visible_posts
+yes: none
+why: a comprehension with a named predicate.
+
+def visible_posts(posts, viewer):
+    """Posts the viewer may see, newest first."""
+    # banned viewers see an empty feed
+    if viewer.banned:
+        return []
+    allowed = [post for post in posts if can_view(viewer, post)]
+    allowed.sort(key=lambda post: post.published_at, reverse=True)
+    return allowed[:MAX_FEED]
+
+### fetch_all
+yes: none
+why: gathers concurrent requests through an injected client.
+
+async def fetch_all(client, urls, limit):
+    """Responses for all URLs, at most `limit` at a time."""
+    semaphore = asyncio.Semaphore(limit)
+
+    async def fetch(url):
+        async with semaphore:
+            return await client.get(url)
+
+    return await asyncio.gather(*(fetch(url) for url in urls))
+
+### config_from_env
+yes: none
+why: parsing the environment at the boundary is this function's job; values are typed once.
+
+def config_from_env(env):
+    """Typed configuration from environment variables."""
+    missing = [name for name in REQUIRED_VARS if name not in env]
+    if missing:
+        raise ConfigError(f"missing: {', '.join(missing)}")
+    return Config(
+        database_url=env["DATABASE_URL"],
+        port=int(env.get("PORT", "8080")),
+        debug=env.get("DEBUG", "") == "1",
+    )
+
+### is_newer
+yes: none
+why: compares parsed version tuples.
+
+def is_newer(candidate, current):
+    """True when version `candidate` is newer than `current`."""
+    def parts(version):
+        return tuple(int(piece) for piece in version.lstrip("v").split("."))
+    try:
+        return parts(candidate) > parts(current)
+    except ValueError:
+        raise ValueError(f"cannot compare {candidate!r} and {current!r}") from None
+    # versions are dotted numbers only
+
+### test_checker_flags_list_lookup
+yes: none
+why: a test; the code inside the string is test data, not this function's own code.
+
+def test_checker_flags_list_lookup():
+    source = (
+        "def f(users, orders):\n"
+        "    ids = [u.id for u in users]\n"
+        "    return [o for o in orders if o.uid in ids]\n"
+    )
+    found = {finding.kind for finding in check(None, source, "pkg/mod.py", None)}
+    assert "list_lookup" in found
+    assert "unused" not in found
+
+### test_trial_ends_after_fourteen_days
+yes: none
+why: a test with a fake clock and literal expectations.
+
+def test_trial_ends_after_fourteen_days():
+    # a fixed start date keeps the test independent of today
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    account = Account(paid=False, trial_started_at=start, trial_days=14)
+    assert not is_trial_over_at(account, start + timedelta(days=13))
+    assert is_trial_over_at(account, start + timedelta(days=15))
+    account.paid = True
+    assert not is_trial_over_at(account, start + timedelta(days=99))
+
+### test_parse_duration_cases
+yes: none
+why: a table-driven test; the strings are inputs and expected outputs.
+
+def test_parse_duration_cases():
+    cases = {"45s": 45, "1h": 3600, "1h30m": 5400, "2m5s": 125}
+    for text, expected in cases.items():
+        assert parse_duration(text) == expected, text
+    for bad in ("", "5", "1x", "0s"):
+        with pytest.raises(ValueError):
+            parse_duration(bad)
+    assert parse_duration(" 10S ") == 10
+
+### test_hook_blocks_new_problem
+yes: none
+why: a test that writes deliberately smelly code to a file; the smells are in the string, not the test.
+
+def test_hook_blocks_new_problem(tmp_path):
+    target = tmp_path / "mod.py"
+    target.write_text(
+        "def total(xs):\n"
+        "    t = 0\n"
+        "    for x in xs:\n"
+        "        t += x\n"
+        "    return t\n",
+        encoding="utf-8",
+    )
+    result = run_hook({"tool_name": "Write", "tool_input": {"file_path": str(target)}})
+    assert result["decision"] == "block"
+
+### test_export_matches_snapshot
+yes: none
+why: compares output with an expected JSON string, which is test data.
+
+def test_export_matches_snapshot(report_factory):
+    # the factory builds rows with fixed totals
+    report = report_factory(rows=2)
+    expected = '{"rows": [{"id": 1, "total": "9.50"}, {"id": 2, "total": "3.25"}], "count": 2}'
+    actual = export_report(report, "json")
+    assert json.loads(actual) == json.loads(expected)
+    assert actual.endswith("}")
+    assert '"count": 2' in actual
+
+### test_query_builder_uses_parameters
+yes: none
+why: checks the SQL a builder produced; the SQL in the string is the expectation.
+
+def test_query_builder_uses_parameters():
+    query, params = build_query(name="ann", min_age=30)
+    assert query == (
+        "SELECT id, name, age FROM users "
+        "WHERE name LIKE ? AND age >= ? ORDER BY name"
+    )
+    assert params == ("%ann%", 30)
+    assert "ann" not in query
+
+### test_publish_uploads_once
+yes: none
+why: asserts on a fake's recorded calls.
+
+def test_publish_uploads_once(fake_s3):
+    # fake_s3 records every call it receives
+    report = Report(year=2026, slug="q1", pdf=b"%PDF")
+    url = publish_report_with(fake_s3, report, "reports-bucket")
+    assert fake_s3.calls == [("put_object", "reports-bucket", "reports/2026/q1.pdf")]
+    assert url.endswith("/reports/2026/q1.pdf")
+    assert report.published_url == url
+    assert len(fake_s3.calls) == 1

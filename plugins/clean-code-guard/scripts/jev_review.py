@@ -25,7 +25,7 @@ import jev_key
 from jev_questions import QUESTIONS
 
 ENDPOINT = "https://api.typesafe.ai/v1/systemone"
-MODEL = "jev-latest"
+MODEL = "jev-1.14.0"  # pinned: the calibrated thresholds hold for this version; recalibrate before moving
 MAX_STATE = 12_000
 MIN_LINES = 8
 MAX_FUNCTIONS = 6   # ponytail: bounds hook latency; the --diff run before handoff sees the rest
