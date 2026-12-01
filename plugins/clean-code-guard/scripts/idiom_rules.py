@@ -196,6 +196,15 @@ def augmented_addition(step: ast.stmt, acc: str) -> list[ast.expr] | None:
     return [step.value] if adds else None
 
 
+def reads_in_one_pass(condition: ast.expr | None, *values: ast.expr) -> bool:
+    """Whether a comprehension built from these parts reads in one pass: no comprehension or `... if ... else ...`
+    inside, and a condition without `and`/`or`. Otherwise the loop reads better than its one-line rewrite."""
+    for part in (condition, *values):
+        if part is not None and any(isinstance(n, (*COMPREHENSIONS, ast.IfExp)) for n in ast.walk(part)):
+            return False
+    return condition is None or not any(isinstance(n, ast.BoolOp) for n in ast.walk(condition))
+
+
 # How one pass of a loop grows an accumulator of each kind.
 GROWN_BY = {"list": method_argument("append"), "set": method_argument("add"), "dict": item_assignment,
             "number": augmented_addition, "str": augmented_addition}
@@ -210,6 +219,8 @@ def loop_build_text(init: ast.stmt, loop: ast.stmt) -> str | None:
     parts = GROWN_BY[kind](step[0], acc) if step else None
     if parts is None or acc in names_in(loop.iter, step[1], *parts) or any(p.end_lineno > p.lineno for p in parts):
         return None  # a multi-line element reads better in the loop
+    if not reads_in_one_pass(step[1], loop.iter, *parts):
+        return None
     verb, template, whole = GROWTH[kind]
     loop_text = f"for {ast.unparse(loop.target)} in {short(loop.iter)}" + (f" if {short(step[1])}" if step[1] else "")
     unchanged = step[1] is None and len(parts) == 1 and ast.unparse(parts[0]) == ast.unparse(loop.target)
@@ -241,7 +252,7 @@ def single_guard(loop: ast.stmt) -> ast.If | None:
 def returned_search(guard: ast.If, loop: ast.For, after: ast.stmt | None) -> str | None:
     """`for ...: if cond: return True` then `return False` (or the reverse)."""
     value = returned_bool(guard.body[0]) if len(guard.body) == 1 else None
-    if value is None or returned_bool(after) != (not value):
+    if value is None or returned_bool(after) != (not value) or not reads_in_one_pass(guard.test, loop.iter):
         return None
     return f"This loop only looks for a match. Return it directly: `return {any_or_all(value, guard.test, loop)}`."
 
@@ -253,6 +264,8 @@ def flagged_search(guard: ast.If, loop: ast.For, before: ast.stmt | None) -> str
     sets = guard.body[:-1] if isinstance(guard.body[-1], ast.Break) else guard.body
     set_to = const_bool(sets[0].value) if len(sets) == 1 and isinstance(sets[0], ast.Assign) else None
     if start is None or set_to != (not start) or not is_name(sets[0].targets[0], flag.id):
+        return None
+    if not reads_in_one_pass(guard.test, loop.iter):
         return None
     return (f"`{flag.id}` is set by a loop that only looks for a match. Write "
             f"`{flag.id} = {any_or_all(set_to, guard.test, loop)}`.")
