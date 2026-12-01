@@ -71,6 +71,12 @@ def test_moves_and_small_growth_stay_quiet() -> None:
     assert "swallow" not in kinds(swallow, swallow.replace("pass", "a = None"))
 
 
+def test_each_smell_a_change_adds_to_a_function_is_reported() -> None:
+    one = "def f(a):\n    try:\n        a()\n    except Exception:\n        pass\n"
+    three = one + "".join(f"    try:\n        a({n})\n    except Exception:\n        pass\n" for n in (1, 2))
+    assert sorted(f.line for f in check(one, three, "pkg/mod.py", None) if f.kind == "swallow") == [8, 12]
+
+
 def test_dispatch_smells() -> None:
     route = ('def route(kind):\n    if kind == "pdf":\n        return 1\n'
              '    if kind == "pdf" or kind == "csv":\n        return 2\n    return kind != "pdf"\n')
