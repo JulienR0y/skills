@@ -17,6 +17,7 @@ addition to something already oversized: reported, not blocking). Keep a problem
 """
 from __future__ import annotations
 
+import ast
 import json
 import re
 import subprocess
@@ -26,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import jev_review
-from smell_rules import (DETECTORS, LIMIT, Func, Scopes, classes, functions, git_root, is_test_path,
+from smell_rules import (LIMIT, Func, Scopes, classes, functions, git_root, is_test_path,
                          line_smells, literal_compares, oversized, parse, parse_functions, repo_index,
                          same_code, shapes, windows)
 
@@ -66,6 +67,21 @@ SIZE_CHECKS = (("lines", "long", "Clean Code/SRP", "lines", LIMIT["grow_lines"])
                ("params", "params", "Clean Code", "parameters", 1))
 
 Origins = dict[str, list[Func]]  # function name -> functions that left their file in this change
+
+
+@dataclass(frozen=True)
+class LineFinding:
+    """A smell at one line, counted per function so a change is judged on the instances it added."""
+    kind: str
+    line: int
+    tag: str
+    text: str
+
+
+def line_findings(tree: ast.Module | None, is_test: bool) -> list[LineFinding]:
+    if tree is None:
+        return []
+    return [LineFinding(kind, line, *LINE_SMELLS[kind]) for kind, lines in line_smells(tree, is_test).items() for line in lines]
 
 
 @dataclass(frozen=True)
@@ -285,17 +301,22 @@ class Review:
                 self.add(self.newest(own), "literal", "OCP", f'"{value}" is now compared as a string {len(lines)} times in this file.')
 
     def review_line_smells(self) -> None:
+        self.report_added(line_findings(self.old_tree, self.is_test), line_findings(self.new_tree, self.is_test))
+
+    def report_added(self, old: list[LineFinding], new: list[LineFinding]) -> None:
+        """Report what a change added: in each function, every instance of a kind beyond its earlier count,
+        preferring instances on new lines, then later ones."""
         old_scopes, new_scopes = Scopes(self.old_fns), Scopes(self.new_fns)
-        old = line_smells(self.old_tree, self.is_test) if self.old_tree else {k: [] for k in DETECTORS}
-        for kind, lines in line_smells(self.new_tree, self.is_test).items():
-            before = Counter(old_scopes.of(ln) for ln in old[kind])
-            by_scope: dict[str, list[int]] = {}
-            for ln in lines:
-                by_scope.setdefault(new_scopes.of(ln), []).append(ln)
-            for scope, scope_lines in by_scope.items():
-                if scope not in self.history.reused and len(scope_lines) > before[scope]:
-                    tag, text = LINE_SMELLS[kind]
-                    self.add(self.newest(scope_lines), kind, tag, text)
+        before = Counter((f.kind, old_scopes.of(f.line)) for f in old)
+        by_scope: dict[tuple[str, str], list[LineFinding]] = {}
+        for f in new:
+            by_scope.setdefault((f.kind, new_scopes.of(f.line)), []).append(f)
+        for (kind, scope), found in by_scope.items():
+            added = len(found) - before[(kind, scope)]
+            if scope in self.history.reused or added <= 0:
+                continue
+            for f in sorted(found, key=lambda f: (self.new_text[f.line - 1] in self.old_line_set, -f.line))[:added]:
+                self.add(f.line, f.kind, f.tag, f.text)
 
     @staticmethod
     def source_of(text: list[str], f: Func) -> str:
