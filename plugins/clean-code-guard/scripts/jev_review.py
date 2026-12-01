@@ -1,6 +1,7 @@
 """Second layer of the clean-code guard: TypeSafe Jev judges design smells a syntax tree cannot see.
 
-On whenever TYPESAFE_API_KEY is set; CLEAN_CODE_JEV=0 turns it off. When on, it sends the source of each new
+On whenever a TypeSafe key is configured (TYPESAFE_API_KEY, or an AWS secret named by CLEAN_CODE_JEV_SECRET_ID;
+see jev_key.py); CLEAN_CODE_JEV=0 turns it off. When on, it sends the source of each new
 or changed function (at most MAX_STATE characters) to api.typesafe.ai and asks four yes/no questions.
 
 A question can block only after calibration (jev_calibrate.py) showed at least 90% precision at its
@@ -18,6 +19,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+
+import jev_key
 
 ENDPOINT = "https://api.typesafe.ai/v1/systemone"
 MODEL = "jev-latest"
@@ -82,7 +85,7 @@ class Verdict:
 
 
 def enabled() -> bool:
-    return os.environ.get("CLEAN_CODE_JEV") != "0" and bool(os.environ.get("TYPESAFE_API_KEY"))
+    return os.environ.get("CLEAN_CODE_JEV") != "0" and jev_key.configured()
 
 
 def gates() -> dict[str, dict]:
@@ -101,8 +104,11 @@ def request_body(source: str, qualname: str) -> dict:
 
 
 def post(body: dict) -> dict[str, float] | None:
+    key = jev_key.api_key()  # read only now: answers already cached need no key, and no AWS call
+    if key is None:
+        return None
     request = urllib.request.Request(ENDPOINT, data=json.dumps(body).encode(), method="POST", headers={
-        "Authorization": f"Bearer {os.environ['TYPESAFE_API_KEY']}", "Content-Type": "application/json"})
+        "Authorization": f"Bearer {key}", "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
             answers = json.loads(response.read()).get("answers", {})
