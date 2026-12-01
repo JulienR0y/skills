@@ -17,7 +17,9 @@ MEMBERSHIP = (ast.In, ast.NotIn)
 BOOL_CALLS = {"isinstance", "issubclass", "callable", "hasattr", "all", "any", "bool", "startswith", "endswith"}
 SCOPE_CALLS = {"locals", "vars", "eval", "exec"}  # they read local names that the tree does not show
 LIST_BUILDERS = {"list", "sorted"}
-EMPTY_CALLS = {"list", "set", "dict"}
+CONTAINERS = {"list", "set", "dict"}
+EMPTY_VALUES = {"[]": "list", "list()": "list", "set()": "set", "{}": "dict", "dict()": "dict",
+                "0": "number", "0.0": "number", "''": "str"}  # by their code, as ast.unparse writes it
 SHORT = 60
 TAGS = {"range_len": "Simpler", "loop_build": "Simpler", "loop_any": "Simpler", "bool_return": "Simpler",
         "list_lookup": "Data structure", "hand_count": "Data structure", "hand_group": "Data structure",
@@ -29,7 +31,6 @@ GROWTH = {"list": ("appends to", "[{elt} {loop}]", "list({it})"),
           "dict": ("fills", "{{{elt} {loop}}}", None),
           "number": ("adds up into", "sum({elt} {loop})", "sum({it})"),
           "str": ("concatenates onto", '"".join({elt} {loop})', '"".join({it})')}
-GROW_METHOD = {"list": "append", "set": "add"}
 
 
 @dataclass(frozen=True)
@@ -100,16 +101,23 @@ def only_step(loop: ast.stmt | None) -> tuple[ast.stmt, ast.expr | None] | None:
     return step, None
 
 
+def statement_loop_parts(node: ast.For | ast.AsyncFor | ast.While) -> tuple[list[ast.AST], list[ast.AST]]:
+    return [node.iter] if hasattr(node, "iter") else [], list(node.body)
+
+
+def comprehension_parts(node: ast.AST) -> tuple[list[ast.AST], list[ast.AST]]:
+    produced = [getattr(node, name) for name in ("elt", "key", "value") if hasattr(node, name)]
+    return [g.iter for g in node.generators], produced + [i for g in node.generators for i in g.ifs]
+
+
+LOOP_PARTS = {**dict.fromkeys((ast.For, ast.AsyncFor, ast.While), statement_loop_parts),
+              **dict.fromkeys(COMPREHENSIONS, comprehension_parts)}
+
+
 def loop_scope(node: ast.AST) -> tuple[list[ast.AST], list[ast.AST]] | None:
     """(what the loop iterates over, the code that runs on each pass) for loops and comprehensions."""
-    if isinstance(node, (ast.For, ast.AsyncFor)):
-        return [node.iter], list(node.body)
-    if isinstance(node, ast.While):
-        return [], list(node.body)
-    if isinstance(node, COMPREHENSIONS):
-        parts = [node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]
-        return [g.iter for g in node.generators], parts + [i for g in node.generators for i in g.ifs]
-    return None
+    parts = LOOP_PARTS.get(type(node))
+    return parts(node) if parts else None
 
 
 def own_nodes(fn: ast.AST) -> Iterator[ast.AST]:
@@ -162,39 +170,44 @@ def range_len_text(index: str, seq: str, sequences: list[str]) -> str:
     return f"`for {index} in range(len({seq}))` only reads {reads}. Walk them together: `zip({', '.join([seq, *others])})`."
 
 
-def empty_kind(node: ast.expr) -> str | None:
-    """The kind of an empty starting value: [] list() set() {} dict() 0 0.0 ''."""
-    if isinstance(node, ast.List) and not node.elts:
-        return "list"
-    if isinstance(node, ast.Dict) and not node.keys:
-        return "dict"
-    if call_name(node) in EMPTY_CALLS and isinstance(node.func, ast.Name) and not (node.args or node.keywords):
-        return node.func.id
-    if isinstance(node, ast.Constant) and not isinstance(node.value, bool) and node.value in (0, ""):
-        return "str" if isinstance(node.value, str) else "number"
-    return None
+def empty_value_kind(node: ast.expr | None) -> str | None:
+    """'list', 'set', 'dict', 'number' or 'str' when `node` is an empty value of that kind, else None."""
+    return EMPTY_VALUES.get(ast.unparse(node)) if node is not None else None
 
 
-def grown_parts(step: ast.stmt, acc: str, kind: str) -> list[ast.expr] | None:
-    """What one pass adds to `acc`, when `step` only grows it: `.append(x)`, `.add(x)`, `acc[k] = v` or `+= x`."""
-    method = GROW_METHOD.get(kind)
-    call = step.value if isinstance(step, ast.Expr) else None
-    if method and call_name(call) == method and is_name(getattr(call.func, "value", None), acc) and len(call.args) == 1:
-        return list(call.args)
+def method_argument(method: str):
+    """Reads `acc.<method>(x)` as a whole statement: the x it adds."""
+    def read(step: ast.stmt, acc: str) -> list[ast.expr] | None:
+        call = step.value if isinstance(step, ast.Expr) else None
+        ok = call_name(call) == method and is_name(getattr(call.func, "value", None), acc) and len(call.args) == 1
+        return list(call.args) if ok else None
+    return read
+
+
+def item_assignment(step: ast.stmt, acc: str) -> list[ast.expr] | None:
+    """The key and value of `acc[key] = value`."""
     target = step.targets[0] if isinstance(step, ast.Assign) and len(step.targets) == 1 else None
-    if kind == "dict" and isinstance(target, ast.Subscript) and is_name(target.value, acc):
-        return [target.slice, step.value]
+    return [target.slice, step.value] if isinstance(target, ast.Subscript) and is_name(target.value, acc) else None
+
+
+def augmented_addition(step: ast.stmt, acc: str) -> list[ast.expr] | None:
+    """The x of `acc += x`."""
     adds = isinstance(step, ast.AugAssign) and isinstance(step.op, ast.Add) and is_name(step.target, acc)
-    return [step.value] if adds and kind in ("number", "str") else None
+    return [step.value] if adds else None
+
+
+# How one pass of a loop grows an accumulator of each kind.
+GROWN_BY = {"list": method_argument("append"), "set": method_argument("add"), "dict": item_assignment,
+            "number": augmented_addition, "str": augmented_addition}
 
 
 def loop_build_text(init: ast.stmt, loop: ast.stmt) -> str | None:
     """`acc = <empty>` followed by a loop that only grows `acc`, written as one expression."""
     if not (isinstance(init, ast.Assign) and len(init.targets) == 1 and isinstance(init.targets[0], ast.Name)):
         return None
-    acc, kind = init.targets[0].id, empty_kind(init.value)
+    acc, kind = init.targets[0].id, empty_value_kind(init.value)
     step = only_step(loop) if kind else None
-    parts = grown_parts(step[0], acc, kind) if step else None
+    parts = GROWN_BY[kind](step[0], acc) if step else None
     if parts is None or acc in names_in(loop.iter, step[1], *parts) or any(p.end_lineno > p.lineno for p in parts):
         return None  # a multi-line element reads better in the loop
     verb, template, whole = GROWTH[kind]
@@ -373,9 +386,8 @@ def grouped_by_hand(stmt: ast.stmt) -> tuple[str, str, str] | None:
     key = membership_key(stmt.test) if isinstance(stmt, ast.If) and isinstance(stmt.test, ast.Compare) else None
     if key is None or not isinstance(stmt.test.ops[0], ast.NotIn) or stmt.orelse or len(stmt.body) != 1:
         return None
-    value = sets_item(stmt.body[0], key)
-    kind = empty_kind(value) if value is not None else None
-    return (*key, kind) if kind in EMPTY_CALLS else None
+    kind = empty_value_kind(sets_item(stmt.body[0], key))
+    return (*key, kind) if kind in CONTAINERS else None
 
 
 def hand_tallies(tree: ast.AST) -> Iterator[Idiom]:
