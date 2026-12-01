@@ -32,10 +32,24 @@ message quotes the code it found and gives the direct version:
 
 These patterns are decidable from the syntax tree, so they are problems, not notes.
 
-Layer 2 runs when you have a TypeSafe API key. It sends each new or changed function to TypeSafe's Jev model and asks four questions. Does the
-function do more than one job? Does its name fail to describe what it does? Does it branch on a string or type tag
-that a table should replace? Does it build dependencies that it should receive instead? See "The Jev layer"
-below.
+Layer 2 runs when you have a TypeSafe API key. It sends each new or changed function to TypeSafe's Jev model and
+asks seven yes/no questions about what a syntax tree cannot judge:
+
+| Question | Yes means |
+|---|---|
+| `srp` | the function does more than one job |
+| `ocp` | it picks its behaviour case by case on a kind or type tag |
+| `dip` | it creates the services it depends on instead of receiving them |
+| `misleading` | its name or docstring says something its body does not do |
+| `structure` | its data sits in a structure that does not fit how it is used: a list searched in a loop, parallel lists, counting by hand, JSON or SQL built from strings, a dict used as a record |
+| `simpler` | it takes a longer path than Python needs: a hand-written builtin or library function, extra steps, a layer that only forwards |
+| `dead_logic` | some of its logic can never have an effect: a branch that cannot run, steps that undo each other, a check repeated, a result thrown away |
+
+For `structure`, `simpler` and `dead_logic`, the same request asks Jev which kind of problem it is, so the finding
+names the specific fix, for example "`load_rows` keeps parallel lists in step by index (Jev 0.93). Keep one list of
+records (a dataclass or tuple per item) and loop over it." When Jev is unsure of the kind, the finding gives the
+question's general fix. When a layer-1 rule already names the exact code for the same problem in that function, the
+Jev finding is left out. The questions are in `scripts/jev_questions.py`. See "The Jev layer" below.
 
 Each finding is either a problem or a note. A problem blocks the agent in Claude Code until it fixes it or explains
 it. A note does not block. A small addition to a class or file that is already too large gives a note.
@@ -57,7 +71,8 @@ repository-wide search for re-implemented helpers runs only inside a repository.
 | `scripts/code_smells.py` | The checker: hook mode, `--diff` mode, file mode and `--self-test`. |
 | `scripts/smell_rules.py` | The measurements behind layer 1. |
 | `scripts/idiom_rules.py` | Layer 1's long-path and dead-code patterns, each with the direct version. |
-| `scripts/jev_review.py` | Layer 2, the Jev questions. On when a TypeSafe key is configured. |
+| `scripts/jev_review.py` | Layer 2: asks Jev, caches its answers and decides notes and problems. On when a TypeSafe key is configured. |
+| `scripts/jev_questions.py` | The Jev questions, their kinds and the fix each finding gives. |
 | `scripts/jev_key.py` | Finds the TypeSafe key: `TYPESAFE_API_KEY`, or a secret in AWS Secrets Manager. |
 | `scripts/jev_calibrate.py` | Measures how precise each Jev question is, to decide which ones may block. |
 | `scripts/test_code_smells.py` | Tests for the checker. |

@@ -22,7 +22,8 @@ HOME = Path(os.environ.get("COPILOT_HOME", Path.home() / ".copilot"))
 def main() -> int:
     target = HOME / "hooks" / "clean-code-guard"
     target.mkdir(parents=True, exist_ok=True)
-    for name in ("code_smells.py", "smell_rules.py", "idiom_rules.py", "jev_review.py", "jev_key.py", "jev_calibration.json"):
+    for name in ("code_smells.py", "smell_rules.py", "idiom_rules.py", "jev_review.py", "jev_questions.py", "jev_key.py",
+                 "jev_calibration.json"):
         shutil.copy2(HERE / name, target / name)
     (target / "code_smells_copilot.py").unlink(missing_ok=True)  # the adapter older versions installed
     hook_file = HOME / "hooks" / "clean-code-guard.json"

@@ -337,8 +337,13 @@ class Review:
         """Layer 2: design questions for new or changed functions (on when a TypeSafe key is configured, off with CLEAN_CODE_JEV=0)."""
         for v in jev_review.assess(self.jev_candidates):
             q = jev_review.QUESTIONS[v.question]
-            self.add(v.line, f"jev_{v.question}", q.tag, f"Jev rates `{v.qualname}` {v.probability:.2f} on: {q.statement}",
-                     note=not v.blocks, fix=q.fix)
+            if not self.reported_in(v.qualname, q.covered_by):
+                self.add(v.line, f"jev_{v.question}", q.tag, jev_review.message(v), note=not v.blocks, fix="")
+
+    def reported_in(self, qualname: str, kinds: tuple[str, ...]) -> bool:
+        """A layer-1 finding of one of `kinds` already names the exact code in this function."""
+        node = self.new_fns[qualname].node
+        return any(f.kind in kinds and node.lineno <= f.line <= node.end_lineno for f in self.out)
 
     def review_windows(self) -> None:
         old = windows(self.old_tree) if self.old_tree else {}

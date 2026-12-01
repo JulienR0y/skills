@@ -2,7 +2,8 @@
 
 On whenever a TypeSafe key is configured (TYPESAFE_API_KEY, or an AWS secret named by CLEAN_CODE_JEV_SECRET_ID;
 see jev_key.py); CLEAN_CODE_JEV=0 turns it off. When on, it sends the source of each new
-or changed function (at most MAX_STATE characters) to api.typesafe.ai and asks four yes/no questions.
+or changed function (at most MAX_STATE characters) to api.typesafe.ai and asks the yes/no questions in
+jev_questions.py, plus a choice of kind for those that have kinds, all in one request per function.
 
 A question can block only after calibration (jev_calibrate.py) showed at least 90% precision at its
 threshold; jev_calibration.json records that. Until then every answer can only add a note. Network and
@@ -21,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import jev_key
+from jev_questions import QUESTIONS
 
 ENDPOINT = "https://api.typesafe.ai/v1/systemone"
 MODEL = "jev-latest"
@@ -31,39 +33,8 @@ TIMEOUT_SECONDS = 15
 CALIBRATION = Path(__file__).with_name("jev_calibration.json")
 CACHE = Path(tempfile.gettempdir()) / "code_smells" / "jev-answers.json"
 DEFAULT_GATE = {"note": 0.6, "block": None}
-
-
-@dataclass(frozen=True)
-class Question:
-    tag: str
-    statement: str
-    yes: str
-    no: str
-    fix: str
-
-
-QUESTIONS = {
-    "srp": Question(
-        "Jev/SRP", "This function does more than one job.",
-        "It mixes separate responsibilities, such as parsing, validation, I/O and orchestration, that would read better as separate functions.",
-        "It does one coherent job, even when that job takes a few small steps.",
-        "Split it into functions that each do one job."),
-    "naming": Question(
-        "Jev/Clean Code", "The function's name does not describe what its body does.",
-        "A reader would be surprised by what the body does, given the name.",
-        "The name tells a reader what the function does.",
-        "Rename it for what it does, or split off the part the name does not cover."),
-    "ocp": Question(
-        "Jev/OCP", "The function branches on a string or type tag where a dispatch table or polymorphism should be used.",
-        "It picks behaviour with if/elif or comparisons on a kind, status, mode or type value that new cases would have to edit.",
-        "It has no such branching, or its branches test genuine conditions rather than a tag.",
-        "Replace the branches with an Enum and a table of handlers, or one class per variant."),
-    "dip": Question(
-        "Jev/DIP", "The function constructs or imports concrete dependencies that it should receive instead.",
-        "It creates clients, stores, sessions, clocks or file-system access inside its logic, or imports them inside the function.",
-        "Its collaborators arrive as parameters or attributes, or it is a pure function.",
-        "Pass the client, store or clock in as a parameter or constructor argument."),
-}
+KIND = "_kind"  # suffix of the Choice that names which kind of smell a question found
+KIND_CONFIDENCE = 0.6  # below it the finding gives the question's general fix
 
 
 @dataclass(frozen=True)
@@ -81,6 +52,15 @@ class Verdict:
     question: str
     probability: float
     blocks: bool
+    kind: str | None = None  # which kind of the smell, when Jev was confident about it
+
+
+def message(verdict: Verdict) -> str:
+    """What is wrong and what to do, in plain words."""
+    q = QUESTIONS[verdict.question]
+    kind = q.kinds.get(verdict.kind or "")
+    problem, fix = (kind.problem, kind.fix) if kind else (q.problem, q.fix)
+    return f"`{verdict.qualname}` {problem} (Jev {verdict.probability:.2f}). {fix}"
 
 
 def enabled() -> bool:
@@ -97,8 +77,21 @@ def gates() -> dict[str, dict]:
 
 def question_specs() -> dict[str, dict]:
     """Every question as Jev receives it, by the name its answer comes back under."""
-    return {name: {"type": "noul", "instructions": q.statement, "criteria": {"true": q.yes, "false": q.no}}
-            for name, q in QUESTIONS.items()}
+    specs = {name: {"type": "noul", "instructions": q.instructions, "criteria": {"true": q.yes, "false": q.no}}
+             for name, q in QUESTIONS.items()}
+    specs.update({name + KIND: {"type": "choice", "instructions": q.kind_instructions,
+                                "criteria": {kind: k.when for kind, k in q.kinds.items()}}
+                  for name, q in QUESTIONS.items() if q.kinds})
+    return specs
+
+
+def parse_answer(answer: dict) -> float | dict | None:
+    """A Noul's probability, or a Choice's pick with its confidence."""
+    if isinstance(answer.get("noul"), (int, float)):
+        return answer["noul"]
+    if isinstance(answer.get("choice"), str) and isinstance(answer.get("confidence"), (int, float)):
+        return {"choice": answer["choice"], "confidence": answer["confidence"]}
+    return None
 
 
 def request_body(source: str, qualname: str, specs: dict[str, dict]) -> dict:
@@ -106,7 +99,7 @@ def request_body(source: str, qualname: str, specs: dict[str, dict]) -> dict:
     return {"model": MODEL, "state": state, "questions": specs}
 
 
-def post(body: dict) -> dict[str, float] | None:
+def post(body: dict) -> dict[str, float | dict] | None:
     key = jev_key.api_key()  # read only now: answers already cached need no key, and no AWS call
     if key is None:
         return None
@@ -118,8 +111,8 @@ def post(body: dict) -> dict[str, float] | None:
     except (OSError, ValueError) as exc:  # URLError and timeouts are OSError
         print(f"clean-code-guard: Jev unavailable ({type(exc).__name__})", file=sys.stderr)
         return None
-    return {name: answers[name]["noul"] for name in body["questions"]
-            if isinstance(answers.get(name, {}).get("noul"), (int, float))}
+    parsed = {name: parse_answer(answers.get(name) or {}) for name in body["questions"]}
+    return {name: value for name, value in parsed.items() if value is not None}
 
 
 class AnswerCache:
@@ -142,7 +135,7 @@ class AnswerCache:
         """The questions this function has no cached answer for."""
         return {name: spec for name, spec in question_specs().items() if self.key(source, qualname, spec) not in self.entries}
 
-    def ask(self, source: str, qualname: str) -> dict[str, float] | None:
+    def ask(self, source: str, qualname: str) -> dict[str, float | dict] | None:
         specs = question_specs()
         missing = self.missing(source, qualname)
         if missing:
@@ -165,17 +158,22 @@ class AnswerCache:
                 pass
 
 
+def kind_of(answers: dict, question: str) -> str | None:
+    picked = answers.get(question + KIND)
+    return picked["choice"] if isinstance(picked, dict) and picked["confidence"] >= KIND_CONFIDENCE else None
+
+
 def judge(candidate: Candidate, cache: AnswerCache, limits: dict[str, dict]) -> list[Verdict]:
     new = cache.ask(candidate.source, candidate.qualname)
     if not new:
         return []
     old = cache.ask(candidate.old_source, candidate.qualname) if candidate.old_source else {}
     verdicts = []
-    for name, p in new.items():
-        gate, before = limits[name], (old or {}).get(name, 0.0)
+    for name in QUESTIONS.keys() & new.keys():
+        gate, p, before = limits[name], new[name], (old or {}).get(name, 0.0)
         level = gate["block"] if gate["block"] is not None and p >= gate["block"] else gate["note"]
         if p >= level and before < level:  # ratchet: only a function that crossed the line in this change
-            verdicts.append(Verdict(candidate.line, candidate.qualname, name, p, level == gate["block"]))
+            verdicts.append(Verdict(candidate.line, candidate.qualname, name, p, level == gate["block"], kind_of(new, name)))
     return verdicts
 
 
