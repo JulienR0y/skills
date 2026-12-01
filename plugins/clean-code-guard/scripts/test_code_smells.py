@@ -125,10 +125,36 @@ def test_jev_ratchet() -> None:
     limits = {name: dict(jev_review.DEFAULT_GATE) for name in jev_review.QUESTIONS}
     limits["srp"]["block"] = 0.9  # as if calibration had cleared SRP for blocking
     new = jev_review.Candidate("f", 3, "NEW", None)
-    found = jev_review.judge(new, FakeJevCache({"NEW": {"srp": 0.95, "naming": 0.7, "ocp": 0.1}}), limits)
-    assert {(v.question, v.blocks) for v in found} == {("srp", True), ("naming", False)}
+    found = jev_review.judge(new, FakeJevCache({"NEW": {"srp": 0.95, "misleading": 0.7, "ocp": 0.1}}), limits)
+    assert {(v.question, v.blocks) for v in found} == {("srp", True), ("misleading", False)}
     changed = jev_review.Candidate("f", 3, "NEW", "OLD")
     assert jev_review.judge(changed, FakeJevCache({"NEW": {"srp": 0.95}, "OLD": {"srp": 0.97}}), limits) == []
+
+
+def test_jev_finding_says_what_is_wrong_and_the_fix() -> None:
+    limits = {name: dict(jev_review.DEFAULT_GATE) for name in jev_review.QUESTIONS}
+    sure = {"structure": 0.93, "structure_kind": {"choice": "parallel_lists", "confidence": 0.9}}
+    unsure = {**sure, "structure_kind": {"choice": "parallel_lists", "confidence": 0.4}}
+    texts = [jev_review.message(v) for answers in (sure, unsure)
+             for v in jev_review.judge(jev_review.Candidate("f", 1, "NEW", None), FakeJevCache({"NEW": answers}), limits)]
+    assert texts == ["`f` keeps parallel lists in step by index (Jev 0.93). Keep one list of records (a dataclass "
+                     "or tuple per item) and loop over it.",
+                     "`f` keeps its data in a structure that does not fit how it is used (Jev 0.93). Use a set or a "
+                     "dict keyed by what you look up, one list of records instead of parallel lists, and Counter or "
+                     "defaultdict for tallies."]
+
+
+def test_jev_stays_quiet_where_layer_one_named_the_code() -> None:
+    source = ("def f(users, orders):\n    ids = [u.id for u in users]\n    for o in orders:\n"
+              "        if o.uid in ids:\n            print(o)\n")
+    verdicts = [jev_review.Verdict(1, "f", "structure", 0.93, False), jev_review.Verdict(1, "f", "srp", 0.8, False)]
+    saved = jev_review.assess
+    jev_review.assess = lambda candidates: verdicts
+    try:
+        found = {f.kind for f in check(None, source, "pkg/mod.py", None)}
+    finally:
+        jev_review.assess = saved
+    assert found == {"list_lookup", "jev_srp"}
 
 
 
@@ -144,11 +170,12 @@ def test_jev_answers_are_cached_per_question() -> None:
         jev_review.post, jev_review.CACHE = fake_post, Path(tmp) / "answers.json"
         try:
             cache = jev_review.AnswerCache()
-            assert set(cache.ask("SRC", "f")) == set(jev_review.QUESTIONS)
+            everything = sorted(jev_review.question_specs())
+            assert sorted(cache.ask("SRC", "f")) == everything
             cache.ask("SRC", "f")  # unchanged: nothing sent
-            jev_review.QUESTIONS["srp"] = dataclasses.replace(jev_review.QUESTIONS["srp"], statement="Reworded.")
+            jev_review.QUESTIONS["srp"] = dataclasses.replace(jev_review.QUESTIONS["srp"], instructions="Reworded.")
             cache.ask("SRC", "f")  # only the reworded question goes out
-            assert sent == [sorted(saved[2]), ["srp"]] and cache.calls == 2
+            assert sent == [everything, ["srp"]] and cache.calls == 2
         finally:
             jev_review.post, jev_review.CACHE = saved[:2]
             jev_review.QUESTIONS.clear()
@@ -250,7 +277,7 @@ def test_readme_states_what_jev_sends() -> None:
 
 def install_copilot(copilot_home: str) -> None:
     subprocess.run([sys.executable, str(SCRIPT.with_name("install_copilot.py"))], check=True, capture_output=True,
-                   env={**os.environ, "COPILOT_HOME": copilot_home})
+                   stdin=subprocess.DEVNULL, env={**os.environ, "COPILOT_HOME": copilot_home})
 
 
 def test_copilot_install_leaves_the_checker_to_tool_dispatch() -> None:
@@ -264,7 +291,8 @@ def test_copilot_install_leaves_the_checker_to_tool_dispatch() -> None:
         installed = hook_file.parent / "clean-code-guard" / "code_smells.py"
         assert installed.read_bytes() == SCRIPT.read_bytes()
         checked = subprocess.run([sys.executable, str(installed), str(installed)], capture_output=True, text=True,
-                                 encoding="utf-8", errors="replace", env={**os.environ, "CLEAN_CODE_JEV": "0"})
+                                 stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace",
+                                 env={**os.environ, "CLEAN_CODE_JEV": "0"})
         assert checked.returncode in (0, 1) and "Error" not in checked.stderr, checked.stderr  # every module copied
 
 
