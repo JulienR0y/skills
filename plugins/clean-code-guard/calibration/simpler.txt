@@ -1,0 +1,699 @@
+Calibration fixtures for the `simpler` question, with look-alikes that must answer no.
+
+Format: `### <function name>`, `yes:` (questions that are yes, a kind in brackets, or `none`), `why:`, a blank line,
+then the code. Every question not listed is a no.
+
+Label policy for this file:
+- simpler: with the same containers, a clearly shorter direct version exists: a builtin or comprehension
+  (builtin), a standard-library tool such as Counter, defaultdict, itertools, os.path, textwrap (stdlib), or the
+  same computation without needless steps, flags, temporaries or conversions (detour), or without a layer that
+  only forwards (layer).
+- Loops that do several things at once, stop early with side effects, or whose shorter form would be harder to
+  read are no.
+Code here is written for calibration only and is never run.
+
+### longest_name
+yes: simpler(builtin)
+why: a hand-written maximum search; max(names, key=len) is the whole function.
+
+def longest_name(names):
+    longest = None
+    longest_length = -1
+    for name in names:
+        if len(name) > longest_length:
+            longest = name
+            longest_length = len(name)
+    return longest
+
+### cheapest_offer
+yes: simpler(builtin)
+why: tracks the minimum by hand with a sentinel; min(offers, key=...) does it.
+
+def cheapest_offer(offers):
+    """The offer with the lowest total price, or None when there are none."""
+    best = None
+    for offer in offers:
+        price = offer.price + offer.shipping
+        if best is None or price < best.price + best.shipping:
+            best = offer
+    return best
+
+### reverse_words
+yes: simpler(builtin)
+why: reverses a list by walking indexes backwards; reversed() or [::-1] does it.
+
+def reverse_words(sentence):
+    words = sentence.split()
+    reversed_words = []
+    index = len(words) - 1
+    while index >= 0:
+        reversed_words.append(words[index])
+        index -= 1
+    return " ".join(reversed_words)
+
+### numbered_lines
+yes: simpler(builtin)
+why: keeps a counter by hand next to the loop; enumerate(lines, 1) supplies it.
+
+def numbered_lines(lines):
+    """Lines prefixed with their 1-based number."""
+    numbered = []
+    number = 1
+    for line in lines:
+        numbered.append(f"{number:4}: {line}")
+        number += 1
+    return numbered
+
+### all_positive
+yes: simpler(builtin)
+why: counts matches and compares with the length to test that every item passes; all() does it.
+
+def all_positive(values):
+    """True when every value is greater than zero."""
+    passing = 0
+    for value in values:
+        if value > 0:
+            passing += 1
+    if passing == len(values):
+        return True
+    return False
+
+### earliest_deadline
+yes: simpler(builtin)
+why: sorts the whole list to read its first item; min() finds it without sorting.
+
+def earliest_deadline(tasks):
+    """The task due first."""
+    # tasks arrive unsorted from the API
+    if not tasks:
+        raise ValueError("no tasks")
+    ordered = sorted(tasks, key=lambda task: task.due)
+    first = ordered[0]
+    return first
+
+### all_line_items
+yes: simpler(builtin)
+why: flattens with nested loops and appends; a nested comprehension (or itertools.chain) is one line.
+
+def all_line_items(orders):
+    """Every line item of every order, in order."""
+    items = []
+    for order in orders:
+        for line in order.lines:
+            items.append(line)
+    return items
+    # used by the invoice exporter
+
+### comma_list
+yes: simpler(builtin)
+why: joins strings with a separator by hand, trimming the trailing comma; ", ".join(names) does it.
+
+def comma_list(names):
+    """Names separated by commas, for a sentence."""
+    text = ""
+    for name in names:
+        text += name + ", "
+    if text.endswith(", "):
+        text = text[:-2]
+    return text
+
+### dot_product
+yes: simpler(builtin)
+why: walks two lists together through an index variable; zip(a, b) does it.
+
+def dot_product(a, b):
+    """Sum of the pairwise products of two equal-length vectors."""
+    if len(a) != len(b):
+        raise ValueError("vectors differ in length")
+    total = 0
+    i = 0
+    while i < len(a):
+        total += a[i] * b[i]
+        i += 1
+    return total
+
+### count_overdue
+yes: simpler(builtin)
+why: counts with a manual counter in a loop; sum(1 for ...) or len([...]) does it.
+
+def count_overdue(invoices, today):
+    """How many unpaid invoices are past their due date."""
+    overdue = 0
+    for invoice in invoices:
+        if invoice.paid:
+            continue
+        if invoice.due < today:
+            overdue = overdue + 1
+    return overdue
+
+### sort_by_priority
+yes: simpler(builtin)
+why: insertion sort written by hand; sorted() with a key does it.
+
+def sort_by_priority(tickets):
+    result = []
+    for ticket in tickets:
+        position = 0
+        while position < len(result) and result[position].priority <= ticket.priority:
+            position += 1
+        result.insert(position, ticket)
+    return result
+
+### has_admin
+yes: simpler(builtin)
+why: a flag set inside a loop with no early exit; any() states it directly.
+
+def has_admin(users):
+    """True when at least one user is an administrator."""
+    found = False
+    for user in users:
+        if user.role == "admin":
+            found = True
+    if found:
+        return True
+    return False
+
+### word_frequencies
+yes: simpler(stdlib)
+why: counts words by hand with a membership check; collections.Counter does this in one call.
+
+def word_frequencies(text):
+    counts = {}
+    for word in text.lower().split():
+        word = word.strip(".,;:!?")
+        if not word:
+            continue
+        if word in counts:
+            counts[word] = counts[word] + 1
+        else:
+            counts[word] = 1
+    return counts
+
+### status_histogram
+yes: simpler(stdlib)
+why: tallies statuses with try/except KeyError; Counter(r.status for r in responses) does it.
+
+def status_histogram(responses):
+    histogram = {}
+    for response in responses:
+        try:
+            histogram[response.status] += 1
+        except KeyError:
+            histogram[response.status] = 1
+    ordered = dict(sorted(histogram.items()))
+    return ordered
+
+### files_by_owner
+yes: simpler(stdlib)
+why: groups files by owner with a manual "create the list first" step; defaultdict(list) removes it.
+
+def files_by_owner(files):
+    groups = {}
+    for f in files:
+        owner = f.owner or "nobody"
+        if owner not in groups.keys():
+            groups[owner] = list()
+        groups[owner].append(f.path)
+    for owner in groups:
+        groups[owner].sort()
+    return groups
+
+### most_common_error
+yes: simpler(stdlib)
+why: counts codes by hand and then finds the largest count by hand; Counter.most_common(1) does both.
+
+def most_common_error(log_lines):
+    counts = {}
+    for line in log_lines:
+        if "ERROR" in line:
+            code = line.split()[-1]
+            counts[code] = counts.setdefault(code, 0) + 1
+    best_code, best_count = None, 0
+    for code, count in counts.items():
+        if count > best_count:
+            best_code, best_count = code, count
+    return best_code
+
+### totals_per_category
+yes: simpler(stdlib)
+why: sums amounts per category with an explicit "start at zero" branch; defaultdict(float) removes it.
+
+def totals_per_category(expenses):
+    totals = {}
+    for expense in expenses:
+        category = expense.category.lower()
+        if category not in totals:
+            totals[category] = 0.0
+        totals[category] += expense.amount
+    return {name: round(value, 2) for name, value in totals.items()}
+
+### visits_per_day
+yes: simpler(stdlib)
+why: groups visits per day with an if/else that creates the first list; defaultdict(list) does it.
+
+def visits_per_day(visits):
+    days = {}
+    for visit in visits:
+        day = visit.at.date().isoformat()
+        if day in days:
+            days[day].append(visit.user)
+        else:
+            days[day] = [visit.user]
+    return days
+
+### split_extension
+yes: simpler(stdlib)
+why: splits a file name's extension with rfind and slicing; os.path.splitext or Path.suffix does it.
+
+def split_extension(filename):
+    dot = filename.rfind(".")
+    slash = max(filename.rfind("/"), filename.rfind("\\"))
+    if dot <= slash + 1:
+        return filename, ""
+    base = filename[:dot]
+    extension = filename[dot:]
+    return base, extension
+
+### in_batches
+yes: simpler(stdlib)
+why: batches a list with an index loop and slicing bookkeeping; itertools.batched (3.12) does it.
+
+def in_batches(items, size):
+    batches = []
+    current = []
+    for item in items:
+        current.append(item)
+        if len(current) == size:
+            batches.append(current)
+            current = []
+    if current:
+        batches.append(current)
+    return batches
+
+### wrap
+yes: simpler(stdlib)
+why: wraps text to a width word by word; textwrap.wrap does it.
+
+def wrap(text, width):
+    lines, line = [], ""
+    for word in text.split():
+        if line and len(line) + 1 + len(word) > width:
+            lines.append(line)
+            line = word
+        else:
+            line = word if not line else line + " " + word
+    if line:
+        lines.append(line)
+    return lines
+
+### combined_probability
+yes: simpler(stdlib)
+why: multiplies values in a loop; math.prod does it.
+
+def combined_probability(events):
+    """The chance that all independent events happen."""
+    result = 1.0
+    for event in events:
+        result = result * event.probability
+    if result < 0 or result > 1:
+        raise ValueError("probabilities must be between 0 and 1")
+    return result
+
+### days_between
+yes: simpler(stdlib)
+why: computes the days between two dates by counting day by day; subtracting dates gives a timedelta.
+
+def days_between(start, end):
+    if end < start:
+        start, end = end, start
+    days = 0
+    current = start
+    while current < end:
+        current += timedelta(days=1)
+        days += 1
+    return days
+
+### copy_file
+yes: simpler(stdlib)
+why: copies a file by reading and writing chunks; shutil.copyfile does it.
+
+def copy_file(source, target):
+    with open(source, "rb") as src:
+        with open(target, "wb") as dst:
+            while True:
+                chunk = src.read(65536)
+                if not chunk:
+                    break
+                dst.write(chunk)
+    return target
+
+### all_pairs
+yes: simpler(stdlib)
+why: builds all pairs with nested index loops; itertools.combinations does it.
+
+def all_pairs(players):
+    """Every match-up of two different players, each pair once."""
+    # the round-robin schedule is built from these
+    pairs = []
+    for i in range(len(players)):
+        for j in range(i + 1, len(players)):
+            pairs.append((players[i], players[j]))
+    return pairs
+
+### is_weekend
+yes: simpler(detour)
+why: assigns True or False in branches and returns the flag; returning the comparison is the whole body.
+
+def is_weekend(day):
+    """True for Saturday and Sunday."""
+    weekday = day.weekday()
+    if weekday >= 5:
+        result = True
+    else:
+        result = False
+    return result
+
+### digit_sum
+yes: simpler(detour)
+why: converts a number to a string and back to count digits and test sign; arithmetic or abs() does it directly.
+
+def digit_sum(number):
+    text = str(number)
+    negative = text.startswith("-")
+    if negative:
+        text = text[1:]
+    total = 0
+    for char in text:
+        total += int(char)
+    return -total if negative else total
+
+### final_price
+yes: simpler(detour)
+why: each step goes through a temporary used once; the price is one expression.
+
+def final_price(item, tax_rate, discount):
+    base = item.price
+    quantity = item.quantity
+    gross = base * quantity
+    discounted = gross - gross * discount
+    taxed = discounted + discounted * tax_rate
+    rounded = round(taxed, 2)
+    result = rounded
+    return result
+
+### unique_sorted_tags
+yes: simpler(detour)
+why: converts list -> set -> list -> sorted list in separate steps, and copies the list before sorting again.
+
+def unique_sorted_tags(tags):
+    tag_set = set(tags)
+    tag_list = list(tag_set)
+    tag_list_copy = tag_list[:]
+    tag_list_copy.sort()
+    result = []
+    for tag in tag_list_copy:
+        result.append(tag)
+    return result
+
+### can_publish
+yes: simpler(detour)
+why: compares booleans with == True and wraps every condition in its own branch.
+
+def can_publish(post):
+    """Whether a post may go live: approved, without errors, and titled."""
+    # called by the scheduler before each publication
+    if post.approved == True:
+        if post.has_errors == False:
+            if (post.title != "") == True:
+                return True
+    return False
+
+### settings_lines
+yes: simpler(detour)
+why: iterates over keys and looks each value up again; .items() gives both.
+
+def settings_lines(settings):
+    """Settings as sorted 'key = value' lines."""
+    lines = []
+    for key in sorted(settings.keys()):
+        value = settings[key]
+        line = key + " = " + str(value)
+        lines.append(line)
+    return lines
+
+### describe_timestamp
+yes: simpler(detour)
+why: parses the same timestamp string three times; parse it once into a variable.
+
+def describe_timestamp(stamp):
+    """Date, hour and weekday of an ISO timestamp."""
+    date = datetime.fromisoformat(stamp).date().isoformat()
+    hour = datetime.fromisoformat(stamp).hour
+    weekday = datetime.fromisoformat(stamp).strftime("%A")
+    if hour < 12:
+        return f"{weekday} {date}, morning"
+    return f"{weekday} {date}, afternoon"
+
+### notify_user_by_email
+yes: simpler(layer)
+why: a wrapper that renames its parameters and forwards them unchanged; callers could call send_email directly.
+
+def notify_user_by_email(recipient_address, subject_line, message_body, sender_address=None):
+    """Send an e-mail to a user."""
+    to = recipient_address
+    subject = subject_line
+    body = message_body
+    sender = sender_address
+    return send_email(to=to, subject=subject, body=body, sender=sender)
+    # kept for the old API
+
+### run_export
+yes: simpler(layer)
+why: unpacks an options dict into locals only to pack the same values into a call; pass the options through.
+
+def run_export(exporter, options):
+    """Run the export with the given options."""
+    # options come from the command line
+    fmt = options["format"]
+    destination = options["destination"]
+    compress = options["compress"]
+    result = exporter.export(format=fmt, destination=destination, compress=compress)
+    return result
+
+### total_weight
+yes: simpler(layer)
+why: defines and instantiates a class inside the function only to call its one method once.
+
+def total_weight(parcels):
+    class WeightCalculator:
+        def __init__(self, items):
+            self.items = items
+
+        def calculate(self):
+            return sum(item.weight for item in self.items)
+
+    return WeightCalculator(parcels).calculate()
+
+### customer_city
+yes: simpler(layer)
+why: wraps attribute access in a lambda-based dispatch to read one field.
+
+def customer_city(customer):
+    """The city of the customer's billing address."""
+    getters = {
+        "address": lambda c: c.billing_address,
+        "city": lambda a: a.city,
+    }
+    address = getters["address"](customer)
+    city = getters["city"](address)
+    return city
+
+### first_failing_check
+yes: none
+why: stops at the first failure and records which item failed; any() would lose that.
+
+def first_failing_check(checks, report):
+    """Run checks in order until one fails; record and return it."""
+    for check in checks:
+        result = check.run()
+        report.add(check.name, result)
+        if not result.ok:
+            report.mark_failed(check.name)
+            return check
+    report.mark_passed()
+    return None
+
+### stream_stats
+yes: none
+why: computes count, total, minimum and maximum of a large stream in one pass; builtins would read it four times.
+
+def stream_stats(readings):
+    """Count, mean, min and max of a stream that can only be read once."""
+    count, total = 0, 0.0
+    low, high = math.inf, -math.inf
+    for value in readings:
+        count += 1
+        total += value
+        low, high = min(low, value), max(high, value)
+    mean = total / count if count else None
+    return count, mean, low, high
+
+### top_customers
+yes: none
+why: already a direct pipeline of builtins.
+
+def top_customers(orders, limit):
+    """Customers ranked by total spend, highest first."""
+    totals = Counter()
+    for order in orders:
+        totals[order.customer_id] += order.amount
+    ranked = sorted(totals.items(), key=lambda pair: pair[1], reverse=True)
+    if limit is not None:
+        ranked = ranked[:limit]
+    return [customer for customer, _ in ranked]
+
+### fetch_with_retry
+yes: none
+why: the wrapper adds retries and backoff, so it is not a layer that only forwards.
+
+def fetch_with_retry(client, url, sleep, attempts=3, backoff_seconds=0.5):
+    """GET `url`, retrying connection errors with exponential backoff."""
+    for attempt in range(attempts - 1):
+        try:
+            return client.get(url, timeout=10)
+        except ConnectionError:
+            sleep(backoff_seconds * 2 ** attempt)
+    return client.get(url, timeout=10)
+
+### parse_amounts
+yes: none
+why: the loop validates each line and reports the line number of the first bad one; a comprehension would lose that.
+
+def parse_amounts(lines):
+    amounts = []
+    for number, line in enumerate(lines, 1):
+        text = line.strip()
+        if not text or text.startswith("#"):
+            continue
+        try:
+            amounts.append(Decimal(text))
+        except InvalidOperation:
+            raise ValueError(f"line {number}: {text!r} is not an amount") from None
+    return amounts
+
+### loan_payment
+yes: none
+why: each named step is used more than once or makes the formula readable.
+
+def loan_payment(principal, annual_rate, years):
+    """Monthly payment of a fixed-rate loan."""
+    months = years * 12
+    if annual_rate == 0:
+        return principal / months
+    monthly_rate = annual_rate / 12
+    growth = (1 + monthly_rate) ** months
+    return principal * monthly_rate * growth / (growth - 1)
+
+### merge_unique
+yes: simpler(stdlib)
+why: merges two sorted iterators and drops duplicates by hand; heapq.merge with itertools.groupby does it.
+
+def merge_unique(left, right):
+    result = []
+    a, b = next(left, None), next(right, None)
+    while a is not None or b is not None:
+        if b is None or (a is not None and a <= b):
+            value, a = a, next(left, None)
+        else:
+            value, b = b, next(right, None)
+        if not result or result[-1] != value:
+            result.append(value)
+    return result
+
+### thumbnail_name
+yes: none
+why: uses pathlib for the extension and the stem directly.
+
+def thumbnail_name(image_path, size):
+    """The thumbnail file name for an image at a given size, next to it."""
+    path = Path(image_path)
+    if path.suffix.lower() not in IMAGE_SUFFIXES:
+        raise ValueError(f"{path.name} is not an image")
+    folder = path.parent / "thumbnails"
+    name = f"{path.stem}_{size}x{size}{path.suffix.lower()}"
+    return folder / name
+
+### split_quoted
+yes: simpler(stdlib)
+why: a hand-written tokenizer for space-separated words with quoted parts; shlex.split does it.
+
+def split_quoted(text):
+    """Split on spaces, keeping "quoted parts" together."""
+    parts, current, quoted = [], [], False
+    for char in text:
+        if char == '"':
+            quoted = not quoted
+        elif char == " " and not quoted:
+            if current:
+                parts.append("".join(current))
+                current = []
+        else:
+            current.append(char)
+    if current:
+        parts.append("".join(current))
+    return parts
+
+### to_ticket
+yes: none
+why: a thin adapter that translates between two vocabularies; the mapping is its job.
+
+def to_ticket(issue):
+    """Turn a tracker issue into our ticket model."""
+    priority = PRIORITY_BY_LABEL.get(issue.labels[0] if issue.labels else "", Priority.NORMAL)
+    return Ticket(
+        key=issue.key,
+        title=issue.fields.summary.strip(),
+        priority=priority,
+        assignee=issue.fields.assignee.email if issue.fields.assignee else None,
+        created=datetime.fromisoformat(issue.fields.created),
+    )
+
+### tickets_by_assignee
+yes: none
+why: grouping already uses defaultdict and sorting with a key.
+
+def tickets_by_assignee(tickets):
+    """Open tickets grouped by assignee, newest first in each group."""
+    groups = defaultdict(list)
+    for ticket in tickets:
+        if ticket.open:
+            groups[ticket.assignee or "unassigned"].append(ticket)
+    for group in groups.values():
+        group.sort(key=lambda ticket: ticket.created, reverse=True)
+    return dict(groups)
+
+### first_overdraft
+yes: none
+why: one pass that carries a balance and records the first overdraft date; no builtin expresses both.
+
+def first_overdraft(transactions, opening_balance):
+    """The date the balance first goes below zero, or None."""
+    balance = opening_balance
+    for transaction in sorted(transactions, key=lambda t: t.booked_at):
+        balance += transaction.amount
+        if balance < 0:
+            return transaction.booked_at
+    return None
+
+### normalise_phone
+yes: none
+why: a short, direct normalisation; each step is needed.
+
+def normalise_phone(raw, default_country="+1"):
+    """Digits-only phone number with a country prefix."""
+    digits = "".join(char for char in raw if char.isdigit())
+    if not digits:
+        raise ValueError(f"{raw!r} has no digits")
+    if raw.strip().startswith("+"):
+        return "+" + digits
+    return default_country + digits.lstrip("0")

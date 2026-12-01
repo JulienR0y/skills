@@ -1,0 +1,688 @@
+Calibration fixtures for the `ocp` question, with look-alikes that must answer no.
+
+Format: `### <function name>`, `yes:` (questions that are yes, or `none`), `why:`, a blank line, then the code.
+Every question not listed is a no.
+
+Label policy for this file:
+- ocp: the function picks its behaviour by comparing one tag value (a string, an enum member, a type) against
+  three or more fixed cases, so adding a case means editing it.
+- Branches on ranges, errors, emptiness or several unrelated conditions are no; so is a dict of handlers, a
+  method call on the object, one membership filter, or a two-way choice.
+Code here is written for calibration only and is never run.
+
+### export_report
+yes: ocp
+why: an if/elif chain on a format string; each new format edits this function.
+
+def export_report(report, fmt):
+    """The report serialised in the requested format."""
+    if fmt == "csv":
+        return report.to_csv()
+    elif fmt == "json":
+        return json.dumps(report.to_dict())
+    elif fmt == "xml":
+        return report.to_xml()
+    elif fmt == "pdf":
+        return report.render_pdf()
+    raise ValueError(f"unknown format {fmt}")
+
+### shipping_cost
+yes: ocp
+why: branches on the shipping method name to pick a pricing rule.
+
+def shipping_cost(order, method):
+    """Shipping cost in euros for an order."""
+    weight = sum(line.weight for line in order.lines)
+    if method == "standard":
+        return 4.90 + 0.5 * weight
+    if method == "express":
+        return 12.00 + 1.2 * weight
+    if method == "overnight":
+        return 25.00 + 2.0 * weight
+    if method == "pickup":
+        return 0.0
+    raise ValueError(method)
+
+### area
+yes: ocp
+why: an isinstance chain over shape types; each shape should compute its own area.
+
+def area(shape):
+    """Area of a shape."""
+    if isinstance(shape, Circle):
+        return math.pi * shape.radius ** 2
+    elif isinstance(shape, Rectangle):
+        return shape.width * shape.height
+    elif isinstance(shape, Triangle):
+        return 0.5 * shape.base * shape.height
+    elif isinstance(shape, Square):
+        return shape.side ** 2
+    raise TypeError(type(shape).__name__)
+
+### notify
+yes: ocp
+why: dispatches on a channel name with a match statement over string literals.
+
+def notify(user, message, channel, clients):
+    """Send `message` to `user` over a channel."""
+    match channel:
+        case "email":
+            clients.email.send(user.email, message)
+        case "sms":
+            clients.sms.send(user.phone, message[:160])
+        case "push":
+            clients.push.send(user.device_token, message)
+        case "slack":
+            clients.slack.post(user.slack_id, message)
+        case _:
+            raise ValueError(f"unknown channel {channel}")
+
+### discount_rate
+yes: ocp
+why: picks the discount by comparing the customer's tier enum against each member.
+
+def discount_rate(customer):
+    """Discount rate for a customer's loyalty tier."""
+    tier = customer.tier
+    if tier is Tier.BRONZE:
+        rate = 0.0
+    elif tier is Tier.SILVER:
+        rate = 0.05
+    elif tier is Tier.GOLD:
+        rate = 0.10
+    elif tier is Tier.PLATINUM:
+        rate = 0.15
+    else:
+        raise ValueError(tier)
+    return rate
+
+### render_field
+yes: ocp
+why: chooses the HTML widget by a field type string.
+
+def render_field(field):
+    """HTML input for a form field."""
+    name = escape(field.name)
+    if field.kind == "text":
+        return f'<input type="text" name="{name}">'
+    if field.kind == "number":
+        return f'<input type="number" name="{name}" step="any">'
+    if field.kind == "checkbox":
+        return f'<input type="checkbox" name="{name}">'
+    if field.kind == "select":
+        options = "".join(f"<option>{escape(o)}</option>" for o in field.options)
+        return f'<select name="{name}">{options}</select>'
+    raise ValueError(field.kind)
+
+### apply_command
+yes: ocp
+why: a chain on the command verb; each new command edits this function.
+
+def apply_command(state, command):
+    """The editor state after one command."""
+    verb, _, argument = command.partition(" ")
+    if verb == "insert":
+        return state.insert(argument)
+    elif verb == "delete":
+        return state.delete(int(argument or 1))
+    elif verb == "undo":
+        return state.undo()
+    elif verb == "redo":
+        return state.redo()
+    elif verb == "move":
+        return state.move(int(argument))
+    return state
+
+### serialize
+yes: ocp
+why: a type() name chain to pick a serialisation.
+
+def serialize(value):
+    """A JSON-safe form of `value`."""
+    kind = type(value).__name__
+    if kind == "datetime":
+        return value.isoformat()
+    if kind == "Decimal":
+        return str(value)
+    if kind == "UUID":
+        return value.hex
+    if kind == "set":
+        return sorted(value)
+    return value
+
+### next_status
+yes: ocp
+why: picks the next state by comparing the current status string against each case.
+
+def next_status(ticket, event):
+    """The ticket status after an event."""
+    status = ticket.status
+    if status == "new":
+        return "triaged" if event == "triage" else status
+    if status == "triaged":
+        return "in_progress" if event == "start" else status
+    if status == "in_progress":
+        return "done" if event == "finish" else status
+    if status == "done":
+        return "reopened" if event == "reopen" else status
+    raise ValueError(status)
+
+### load_table
+yes: ocp
+why: picks a parser by file extension through a chain of comparisons.
+
+def load_table(path):
+    """Rows of a data file, whatever its format."""
+    suffix = path.suffix.lower()
+    if suffix == ".csv":
+        rows = list(csv.DictReader(path.open(encoding="utf-8")))
+    elif suffix == ".json":
+        rows = json.loads(path.read_text(encoding="utf-8"))
+    elif suffix in (".yml", ".yaml"):
+        rows = yaml.safe_load(path.read_text(encoding="utf-8"))
+    elif suffix == ".parquet":
+        rows = read_parquet(path)
+    else:
+        raise ValueError(f"unsupported file type {suffix}")
+    return rows
+
+### payment_fee
+yes: ocp
+why: branches on the payment provider name to compute a fee.
+
+def payment_fee(payment):
+    """Fee the provider charges for a payment."""
+    amount = payment.amount
+    provider = payment.provider.lower()
+    if provider == "stripe":
+        return amount * Decimal("0.029") + Decimal("0.30")
+    if provider == "paypal":
+        return amount * Decimal("0.0349") + Decimal("0.49")
+    if provider == "adyen":
+        return amount * Decimal("0.025") + Decimal("0.11")
+    if provider == "bank_transfer":
+        return Decimal("0.50")
+    raise ValueError(provider)
+
+### can_edit
+yes: ocp
+why: hard-codes what each role may do in a chain on the role name.
+
+def can_edit(user, document):
+    """Whether `user` may edit `document`."""
+    role = user.role
+    if role == "admin":
+        return True
+    if role == "editor":
+        return document.team_id == user.team_id
+    if role == "author":
+        return document.owner_id == user.id
+    if role == "viewer":
+        return False
+    raise ValueError(f"unknown role {role}")
+
+### to_metres
+yes: ocp
+why: converts by comparing the unit string to each known unit.
+
+def to_metres(value, unit):
+    """`value` in `unit`, converted to metres."""
+    if unit == "mm":
+        factor = 0.001
+    elif unit == "cm":
+        factor = 0.01
+    elif unit == "m":
+        factor = 1.0
+    elif unit == "km":
+        factor = 1000.0
+    elif unit == "in":
+        factor = 0.0254
+    else:
+        raise ValueError(unit)
+    return value * factor
+
+### handle_webhook
+yes: ocp
+why: a webhook handler that dispatches on the event type string inline.
+
+def handle_webhook(event, billing):
+    """React to a payment provider webhook."""
+    kind = event["type"]
+    data = event["data"]
+    if kind == "invoice.paid":
+        billing.mark_paid(data["invoice_id"])
+    elif kind == "invoice.payment_failed":
+        billing.flag_failed(data["invoice_id"], data.get("reason"))
+    elif kind == "customer.subscription.deleted":
+        billing.cancel(data["subscription_id"])
+    elif kind == "customer.updated":
+        billing.refresh_customer(data["customer_id"])
+    return 200
+
+### colour_for
+yes: ocp
+why: chooses a colour by comparing the level name against each level.
+
+def colour_for(record):
+    """Terminal colour code for a log record."""
+    level = record.levelname
+    if level == "DEBUG":
+        return "\033[37m"
+    if level == "INFO":
+        return "\033[36m"
+    if level == "WARNING":
+        return "\033[33m"
+    if level == "ERROR":
+        return "\033[31m"
+    return "\033[0m"
+
+### vat
+yes: ocp
+why: a tax rule per country code, written as branches.
+
+def vat(amount, country):
+    """VAT due on `amount` in `country`."""
+    if country == "DE":
+        rate = Decimal("0.19")
+    elif country == "FR":
+        rate = Decimal("0.20")
+    elif country == "NL":
+        rate = Decimal("0.21")
+    elif country == "LU":
+        rate = Decimal("0.17")
+    else:
+        rate = Decimal("0")
+    return (amount * rate).quantize(Decimal("0.01"))
+
+### matches
+yes: ocp
+why: maps each operator string to a comparison through a chain of tests.
+
+def matches(row, field, operator, value):
+    """Whether `row[field]` satisfies `operator value`."""
+    actual = row[field]
+    if operator == "eq":
+        return actual == value
+    if operator == "ne":
+        return actual != value
+    if operator == "lt":
+        return actual < value
+    if operator == "gt":
+        return actual > value
+    if operator == "contains":
+        return value in actual
+    raise ValueError(operator)
+
+### feed
+yes: ocp
+why: asks each object for its type instead of letting the class answer.
+
+def feed(animals, store):
+    """Give every animal its food from the store."""
+    for animal in animals:
+        if isinstance(animal, Dog):
+            store.take("kibble", 2)
+        elif isinstance(animal, Cat):
+            store.take("fish", 1)
+        elif isinstance(animal, Rabbit):
+            store.take("hay", 3)
+        animal.fed = True
+    return len(animals)
+
+### priority_of
+yes: ocp
+why: turns a label string into a priority through a chain that a dict would replace.
+
+def priority_of(issue):
+    """Numeric priority of an issue from its label."""
+    label = issue.label.lower()
+    if label == "blocker":
+        return 0
+    elif label == "critical":
+        return 1
+    elif label == "major":
+        return 2
+    elif label == "minor":
+        return 3
+    return 4
+
+### toll
+yes: ocp
+why: picks the toll by vehicle category with a match on string literals.
+
+def toll(vehicle):
+    """Road toll for a vehicle."""
+    match vehicle.category:
+        case "car":
+            base = 2.5
+        case "van":
+            base = 4.0
+        case "truck":
+            base = 9.0 + 1.5 * vehicle.axles
+        case "motorbike":
+            base = 1.2
+        case _:
+            raise ValueError(vehicle.category)
+    return round(base * (0.8 if vehicle.electric else 1.0), 2)
+
+### sort_products
+yes: ocp
+why: selects a sort key by comparing a column name string to each option.
+
+def sort_products(products, column):
+    """Products sorted by the chosen column."""
+    if column == "name":
+        key = lambda p: p.name.lower()
+    elif column == "price":
+        key = lambda p: p.price
+    elif column == "rating":
+        key = lambda p: -p.rating
+    elif column == "newest":
+        key = lambda p: -p.created.timestamp()
+    else:
+        raise ValueError(column)
+    return sorted(products, key=key)
+
+### reward_points
+yes: ocp
+why: a points multiplier chosen by comparing the purchase category name against each case.
+
+def reward_points(purchase):
+    """Loyalty points earned for a purchase."""
+    category = purchase.category
+    if category == "groceries":
+        multiplier = 1
+    elif category == "fuel":
+        multiplier = 2
+    elif category == "travel":
+        multiplier = 3
+    elif category == "dining":
+        multiplier = 4
+    else:
+        multiplier = 1
+    return int(purchase.amount) * multiplier
+
+### export_report_table
+yes: none
+why: the format is looked up in a table of handlers; adding a format adds a table entry.
+
+def export_report_table(report, fmt):
+    """The report serialised in the requested format."""
+    exporters = EXPORTERS
+    try:
+        exporter = exporters[fmt]
+    except KeyError:
+        raise ValueError(f"unknown format {fmt}") from None
+    data = exporter(report)
+    return data
+
+### total_area
+yes: none
+why: asks each shape for its own area.
+
+def total_area(shapes):
+    """Combined area of the shapes, rounded to two decimals."""
+    if not shapes:
+        return 0.0
+    total = sum(shape.area() for shape in shapes)
+    if total < 0:
+        raise ValueError("negative area")
+    return round(total, 2)
+
+### bmi_category
+yes: none
+why: the branches test numeric ranges, not a tag.
+
+def bmi_category(weight_kg, height_m):
+    """WHO category for a body-mass index."""
+    bmi = weight_kg / height_m ** 2
+    if bmi < 18.5:
+        return "underweight"
+    if bmi < 25:
+        return "normal"
+    if bmi < 30:
+        return "overweight"
+    return "obese"
+
+### publish
+yes: none
+why: guard clauses on errors and missing data, not a choice among cases.
+
+def publish(post, clock):
+    """Publish a draft post."""
+    if post is None:
+        raise ValueError("no post")
+    if post.published_at is not None:
+        return post
+    if not post.title.strip():
+        raise ValueError("a post needs a title")
+    post.published_at = clock.now()
+    return post
+
+### time_of_day_greeting
+yes: none
+why: a two-way choice on one flag-like value is not open-ended dispatch.
+
+def time_of_day_greeting(user, hour):
+    """A greeting for the time of day."""
+    name = user.first_name or user.login
+    if hour < 12:
+        prefix = "Good morning"
+    else:
+        prefix = "Good afternoon"
+    if user.locale == "fr":
+        prefix = "Bonjour"
+    return f"{prefix}, {name}"
+
+### discount_rate_from_table
+yes: none
+why: the enum maps to values through a dict, not branches.
+
+def discount_rate_from_table(customer):
+    """Discount rate for a customer's loyalty tier."""
+    rates = {Tier.BRONZE: 0.0, Tier.SILVER: 0.05, Tier.GOLD: 0.10, Tier.PLATINUM: 0.15}
+    rate = rates.get(customer.tier)
+    if rate is None:
+        raise ValueError(customer.tier)
+    if customer.employee:
+        rate = max(rate, 0.2)
+    return rate
+
+### fetch_json
+yes: misleading
+why: separate except clauses per error type are error handling, not dispatch on a tag; also: the docstring promises None when the service cannot answer, but an HTTP error status raises.
+
+def fetch_json(client, url):
+    """JSON from `url`, or None when the service cannot answer."""
+    try:
+        response = client.get(url, timeout=5)
+        response.raise_for_status()
+        return response.json()
+    except TimeoutError:
+        return None
+    except ValueError:
+        raise ValueError(f"{url} did not return JSON") from None
+
+### needs_review
+yes: simpler(detour)
+why: the branches test unrelated conditions on the order, not one tag (no OCP); but the chain of `return True` is one `or` expression.
+
+def needs_review(order):
+    """Whether an order should be checked by a person before shipping."""
+    if order.total > 5000:
+        return True
+    if order.customer.created_recently:
+        return True
+    if order.shipping_country != order.billing_country:
+        return True
+    return False
+
+### evaluate
+yes: none
+why: double dispatch through the node's own accept method; nothing here names node types.
+
+def evaluate(tree, env):
+    """Value of an expression tree in an environment."""
+    if tree is None:
+        raise ValueError("empty expression")
+    visitor = Evaluator(env)
+    value = tree.accept(visitor)
+    if visitor.errors:
+        raise EvaluationError(visitor.errors)
+    return value
+
+### open_tickets
+yes: none
+why: one membership test against a fixed group of statuses is a filter.
+
+def open_tickets(tickets):
+    """Tickets that still need work, oldest first."""
+    open_ones = [ticket for ticket in tickets if ticket.status in OPEN_STATUSES]
+    open_ones.sort(key=lambda ticket: ticket.created)
+    if len(open_ones) > 500:
+        raise RuntimeError("backlog too large to list")
+    return open_ones
+    # OPEN_STATUSES is a frozenset of the statuses that are not final
+
+### requests_per_minute
+yes: ocp
+why: picks the rate limit by comparing the plan name against each plan.
+
+def requests_per_minute(account):
+    """API rate limit for an account's plan."""
+    plan = account.plan
+    if plan == "free":
+        limit = 60
+    elif plan == "starter":
+        limit = 600
+    elif plan == "business":
+        limit = 3000
+    elif plan == "enterprise":
+        limit = 20000
+    else:
+        raise ValueError(plan)
+    return limit * (2 if account.burst_enabled else 1)
+
+### format_amount
+yes: ocp
+why: formats money by comparing the currency code against each known currency.
+
+def format_amount(amount, currency):
+    """Money formatted the way each currency is usually written."""
+    if currency == "USD":
+        return f"${amount:,.2f}"
+    if currency == "EUR":
+        return f"{amount:,.2f} €".replace(",", " ")
+    if currency == "GBP":
+        return f"£{amount:,.2f}"
+    if currency == "JPY":
+        return f"¥{amount:,.0f}"
+    return f"{amount:,.2f} {currency}"
+
+### open_storage
+yes: ocp
+why: chooses a storage implementation by URL scheme with a chain of comparisons.
+
+def open_storage(url, clients):
+    """A storage backend for a URL."""
+    scheme = url.split("://", 1)[0]
+    if scheme == "s3":
+        return S3Storage(clients.s3, url)
+    elif scheme == "gs":
+        return GcsStorage(clients.gcs, url)
+    elif scheme == "file":
+        return LocalStorage(url[len("file://"):])
+    elif scheme == "memory":
+        return MemoryStorage()
+    raise ValueError(f"unsupported storage {url}")
+
+### describe
+yes: ocp
+why: a match statement over change kinds that each new kind must extend.
+
+def describe(change):
+    """One line describing a file change."""
+    match change.kind:
+        case "added":
+            return f"+ {change.path}"
+        case "removed":
+            return f"- {change.path}"
+        case "renamed":
+            return f"> {change.old_path} -> {change.path}"
+        case "modified":
+            return f"~ {change.path} ({change.lines} lines)"
+        case _:
+            return f"? {change.path}"
+
+### validate_value
+yes: ocp
+why: validates a value by comparing the field's declared type name against each type.
+
+def validate_value(field, value):
+    """Problems with a value for a form field."""
+    kind = field.type
+    if kind == "email":
+        ok = "@" in value
+    elif kind == "phone":
+        ok = value.replace(" ", "").lstrip("+").isdigit()
+    elif kind == "postcode":
+        ok = len(value.strip()) in (4, 5, 6, 7)
+    elif kind == "date":
+        ok = bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", value))
+    else:
+        ok = True
+    return [] if ok else [f"{field.label} is not a valid {kind}"]
+
+### icon_for
+yes: ocp
+why: an isinstance chain over event classes to pick an icon.
+
+def icon_for(event):
+    """Icon name shown next to an activity event."""
+    if isinstance(event, CommentAdded):
+        icon = "comment"
+    elif isinstance(event, FileUploaded):
+        icon = "paperclip"
+    elif isinstance(event, TaskCompleted):
+        icon = "check"
+    elif isinstance(event, MemberJoined):
+        icon = "user-plus"
+    else:
+        icon = "dot"
+    return icon
+
+### route
+yes: ocp
+why: picks the team by comparing the ticket category against each category.
+
+def route(ticket, teams):
+    """The team that handles a support ticket."""
+    category = ticket.category.lower()
+    if category == "billing":
+        team = teams.finance
+    elif category == "bug":
+        team = teams.engineering
+    elif category == "account":
+        team = teams.support
+    elif category == "sales":
+        team = teams.sales
+    else:
+        team = teams.support
+    team.assign(ticket)
+    return team
+
+### file_label
+yes: ocp
+why: maps MIME types to labels through a chain that a dict would replace.
+
+def file_label(mime_type):
+    """Human label for a MIME type."""
+    if mime_type == "application/pdf":
+        return "PDF document"
+    if mime_type == "image/png":
+        return "PNG image"
+    if mime_type == "image/jpeg":
+        return "JPEG image"
+    if mime_type == "text/csv":
+        return "Spreadsheet (CSV)"
+    return "File"

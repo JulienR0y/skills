@@ -1,0 +1,579 @@
+Calibration fixtures for the `dip` question, with look-alikes that must answer no.
+
+Format: `### <function name>`, `yes:` (questions that are yes, or `none`), `why:`, a blank line, then the code.
+Every question not listed is a no.
+
+Label policy for this file:
+- dip: logic inside the function builds a concrete service it depends on (an HTTP, cloud, database, cache, mail
+  or queue client; a connection or session; a repository class), reads the real clock or environment in the
+  middle of its logic, or imports a module inside the function, so a caller or test cannot hand it another one.
+- Collaborators passed in, pure computation, value objects (Decimal, Path, dataclasses, exceptions), a factory
+  or composition root whose whole job is building the services, and a thin adapter whose only job is one I/O
+  step on what it was given are no.
+Code here is written for calibration only and is never run.
+
+### publish_report
+yes: dip
+why: creates its own S3 client inside the business logic.
+
+def publish_report(report, bucket):
+    """Upload a finished report and return its URL."""
+    body = report.to_pdf()
+    key = f"reports/{report.year}/{report.slug}.pdf"
+    s3 = boto3.client("s3", region_name="eu-west-1")
+    s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType="application/pdf")
+    url = f"https://{bucket}.s3.amazonaws.com/{key}"
+    report.published_url = url
+    return url
+
+### latest_rates
+yes: dip
+why: opens its own HTTP session for every call instead of receiving a client.
+
+def latest_rates(base_currency):
+    """Exchange rates for a base currency."""
+    session = requests.Session()
+    session.headers["Accept"] = "application/json"
+    response = session.get(f"{RATES_URL}/latest", params={"base": base_currency}, timeout=10)
+    response.raise_for_status()
+    rates = response.json()["rates"]
+    return {code: Decimal(str(value)) for code, value in rates.items()}
+
+### count_open_orders
+yes: dip
+why: connects to a hard-coded database file inside the query function.
+
+def count_open_orders(customer_id):
+    """How many open orders a customer has."""
+    connection = sqlite3.connect("/var/lib/shop/orders.db")
+    try:
+        row = connection.execute(
+            "SELECT COUNT(*) FROM orders WHERE customer_id = ? AND status = 'open'", (customer_id,)
+        ).fetchone()
+    finally:
+        connection.close()
+    return row[0]
+
+### send_password_reset
+yes: dip
+why: builds an SMTP connection inside the password-reset logic.
+
+def send_password_reset(user, token):
+    """E-mail a password reset link."""
+    link = f"https://example.com/reset?token={token}"
+    message = EmailMessage()
+    message["To"], message["Subject"] = user.email, "Reset your password"
+    message.set_content(f"Use this link within an hour: {link}")
+    with smtplib.SMTP("smtp.example.com", 587) as smtp:
+        smtp.starttls()
+        smtp.send_message(message)
+    return link
+
+### is_trial_over
+yes: dip
+why: reads the real clock in the middle of the logic, so the result depends on when the test runs.
+
+def is_trial_over(account):
+    """Whether the account's trial period has ended."""
+    if account.paid:
+        return False
+    started = account.trial_started_at
+    now = datetime.now(timezone.utc)
+    elapsed = now - started
+    return elapsed > timedelta(days=account.trial_days)
+
+### price_with_surcharge
+yes: dip
+why: reads environment variables deep inside a pricing rule.
+
+def price_with_surcharge(order):
+    """Order total including the regional surcharge."""
+    region = os.environ.get("REGION", "eu")
+    surcharge = float(os.environ.get(f"SURCHARGE_{region.upper()}", "0"))
+    subtotal = sum(line.price * line.quantity for line in order.lines)
+    total = subtotal * (1 + surcharge)
+    if total < 0:
+        raise ValueError("negative total")
+    return round(total, 2)
+
+### deactivate_user
+yes: dip
+why: the service builds its own repository instead of receiving one.
+
+def deactivate_user(user_id, reason):
+    """Deactivate a user and record why."""
+    repository = UserRepository(DATABASE_URL)
+    user = repository.get(user_id)
+    if user is None:
+        raise LookupError(user_id)
+    user.active = False
+    user.deactivation_reason = reason
+    repository.save(user)
+    return user
+
+### cached_profile
+yes: dip
+why: creates a Redis client inside the lookup.
+
+def cached_profile(user_id, loader):
+    """A user's profile, cached for ten minutes."""
+    cache = redis.Redis(host="cache.internal", port=6379)
+    key = f"profile:{user_id}"
+    hit = cache.get(key)
+    if hit is not None:
+        return json.loads(hit)
+    profile = loader(user_id)
+    cache.setex(key, 600, json.dumps(profile))
+    return profile
+
+### translate
+yes: dip
+why: imports a module inside the function to build a client.
+
+def translate(text, target_language):
+    """`text` translated by the cloud service."""
+    from google.cloud import translate_v2
+    client = translate_v2.Client()
+    if not text.strip():
+        return text
+    result = client.translate(text, target_language=target_language)
+    translated = result["translatedText"]
+    return html.unescape(translated)
+
+### schedule_thumbnail
+yes: dip
+why: creates an SQS client to enqueue a job inside domain logic.
+
+def schedule_thumbnail(image):
+    """Ask the worker to make thumbnails for an image."""
+    if image.thumbnails_ready:
+        return None
+    payload = json.dumps({"image_id": image.id, "sizes": [64, 256, 1024]})
+    sqs = boto3.client("sqs")
+    response = sqs.send_message(QueueUrl=THUMBNAIL_QUEUE_URL, MessageBody=payload)
+    image.thumbnail_job = response["MessageId"]
+    return image.thumbnail_job
+
+### audit
+yes: dip, srp
+why: opens a hard-coded log file inside an audit function instead of receiving a writer; also: formatting and writing the audit line and alerting the security team are separable jobs.
+
+def audit(event, user_id, details):
+    """Append an audit line."""
+    line = json.dumps({"event": event, "user": user_id, "details": details, "at": time.time()})
+    with open("/var/log/app/audit.log", "a", encoding="utf-8") as log:
+        log.write(line + "\n")
+    if event.startswith("security."):
+        alert_security_team(event, user_id)
+    return line
+
+### assign_experiment_group
+yes: dip
+why: draws from the global random generator inside the business rule, so tests cannot fix the outcome.
+
+def assign_experiment_group(user):
+    """Put a user in the control or test group of the experiment."""
+    if user.group is not None:
+        return user.group
+    roll = random.random()
+    user.group = "test" if roll < EXPERIMENT_SHARE else "control"
+    user.assigned_at = datetime.utcnow()
+    return user.group
+    # groups are fixed once assigned
+
+### shipping_quote
+yes: dip
+why: constructs an httpx client on every call inside the pricing service.
+
+def shipping_quote(parcel):
+    """Price quote from the carrier for a parcel."""
+    with httpx.Client(base_url=CARRIER_URL, timeout=5) as client:
+        response = client.post("/quotes", json={"weight": parcel.weight, "to": parcel.postcode})
+    response.raise_for_status()
+    quote = response.json()
+    if quote["currency"] != "EUR":
+        raise ValueError("carrier answered in a foreign currency")
+    return Decimal(quote["amount"])
+
+### charge_subscription
+yes: dip
+why: builds a Stripe client with a key read from the environment inside the charge logic.
+
+def charge_subscription(subscription):
+    """Charge the monthly fee for a subscription."""
+    stripe_client = stripe.StripeClient(os.environ["STRIPE_KEY"])
+    amount = int(subscription.monthly_fee * 100)
+    charge = stripe_client.charges.create(
+        params={"amount": amount, "currency": "eur", "customer": subscription.customer_id}
+    )
+    subscription.last_charge_id = charge.id
+    return charge.id
+
+### recent_comments
+yes: dip
+why: connects to MongoDB inside a function that only needs to read one collection.
+
+def recent_comments(post_id, limit):
+    """The newest comments on a post."""
+    client = pymongo.MongoClient("mongodb://db.internal:27017")
+    collection = client["blog"]["comments"]
+    cursor = collection.find({"post_id": post_id}).sort("created", -1).limit(limit)
+    comments = [Comment(**document) for document in cursor]
+    client.close()
+    return comments
+
+### overdue_invoices
+yes: dip
+why: reads today's date inside the report logic instead of receiving it.
+
+def overdue_invoices(invoices):
+    """Unpaid invoices whose due date has passed."""
+    today = date.today()
+    overdue = [invoice for invoice in invoices if not invoice.paid and invoice.due < today]
+    overdue.sort(key=lambda invoice: invoice.due)
+    if len(overdue) > 1000:
+        raise RuntimeError("too many overdue invoices to list")
+    return overdue
+
+### release_notes
+yes: dip, srp
+why: shells out to git inside a function that should receive the commit information; also: reading the git log and sorting commits into features and fixes are separable jobs.
+
+def release_notes(version):
+    """Release notes for a version from the commit log."""
+    log = subprocess.run(["git", "log", "--oneline", f"v{version}..HEAD"],
+                         capture_output=True, text=True, check=True).stdout
+    lines = [line.split(" ", 1)[1] for line in log.splitlines() if " " in line]
+    features = [line for line in lines if line.startswith("feat")]
+    fixes = [line for line in lines if line.startswith("fix")]
+    return {"version": version, "features": features, "fixes": fixes}
+
+### max_upload_bytes
+yes: dip
+why: imports the settings module inside the function and reads a global configuration.
+
+def max_upload_bytes(user):
+    """Upload limit for a user."""
+    from app import settings
+    limit = settings.MAX_UPLOAD_MB * 1024 * 1024
+    if user.plan == "pro":
+        limit *= 10
+    if user.is_staff:
+        limit = None
+    return limit
+
+### publish_order_placed
+yes: dip
+why: creates a Kafka producer inside an event publishing function.
+
+def publish_order_placed(order):
+    """Tell other services that an order was placed."""
+    producer = KafkaProducer(bootstrap_servers=KAFKA_SERVERS)
+    event = {"type": "order.placed", "order_id": order.id, "total": str(order.total)}
+    future = producer.send("orders", json.dumps(event).encode("utf-8"))
+    future.get(timeout=10)
+    producer.close()
+    return event
+
+### convert_to_pdf
+yes: dip
+why: writes to a hard-coded temp folder inside the conversion logic.
+
+def convert_to_pdf(document):
+    """PDF bytes for a document."""
+    workdir = Path("/tmp/converter")
+    workdir.mkdir(exist_ok=True)
+    source = workdir / f"{document.id}.docx"
+    source.write_bytes(document.content)
+    converter = LibreOfficeConverter()
+    pdf_path = converter.convert(source, "pdf")
+    return pdf_path.read_bytes()
+
+### wait_for_ready
+yes: dip
+why: calls time.sleep and time.time directly inside retry logic, so tests wait for real.
+
+def wait_for_ready(service, timeout_seconds):
+    """Poll a service until it reports ready."""
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        if service.ready():
+            return True
+        time.sleep(1)
+    return False
+    # used by the deploy script
+
+### search_products
+yes: dip
+why: builds an Elasticsearch client inside the search function.
+
+def search_products(query, size):
+    """Products matching a search query."""
+    es = Elasticsearch(ELASTIC_URL, api_key=ELASTIC_KEY)
+    result = es.search(index="products", query={"match": {"name": query}}, size=size)
+    hits = result["hits"]["hits"]
+    products = [Product(**hit["_source"]) for hit in hits]
+    if len(products) < size:
+        logger.info("search %r returned %d of %d", query, len(products), size)
+    return products
+
+### report_crash
+yes: dip
+why: configures a concrete Sentry client inside error handling.
+
+def report_crash(error, context):
+    """Send an unexpected error to the error tracker."""
+    sentry_sdk.init(dsn=SENTRY_DSN, environment=os.environ.get("ENV", "dev"))
+    with sentry_sdk.push_scope() as scope:
+        for key, value in context.items():
+            scope.set_extra(key, value)
+        sentry_sdk.capture_exception(error)
+    return True
+    # called from the top-level handler
+
+### deliver_export
+yes: dip
+why: opens an FTP connection inside the export logic.
+
+def deliver_export(rows, filename):
+    """Upload a CSV export to the partner's server."""
+    buffer = io.StringIO()
+    csv.writer(buffer).writerows(rows)
+    ftp = ftplib.FTP(PARTNER_HOST)
+    ftp.login(PARTNER_USER, PARTNER_PASSWORD)
+    ftp.storbinary(f"STOR {filename}", io.BytesIO(buffer.getvalue().encode("utf-8")))
+    ftp.quit()
+    return filename
+
+### publish_report_with
+yes: none
+why: the S3 client is a parameter.
+
+def publish_report_with(s3, report, bucket):
+    """Upload a finished report and return its URL."""
+    body = report.to_pdf()
+    key = f"reports/{report.year}/{report.slug}.pdf"
+    s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType="application/pdf")
+    url = f"https://{bucket}.s3.amazonaws.com/{key}"
+    report.published_url = url
+    return url
+
+### is_trial_over_at
+yes: none
+why: the current time is a parameter.
+
+def is_trial_over_at(account, now):
+    """Whether the account's trial period had ended at `now`."""
+    if account.paid:
+        return False
+    started = account.trial_started_at
+    elapsed = now - started
+    if elapsed < timedelta(0):
+        raise ValueError("trial starts in the future")
+    return elapsed > timedelta(days=account.trial_days)
+
+### build_services
+yes: none
+why: building the services is this factory's whole job; it is where the dependencies are chosen.
+
+def build_services(config):
+    """Create the application's clients from configuration."""
+    # the only place that knows which concrete clients the app uses
+    s3 = boto3.client("s3", region_name=config.region)
+    cache = redis.Redis(host=config.cache_host, port=config.cache_port)
+    db = create_engine(config.database_url, pool_pre_ping=True)
+    mailer = SmtpMailer(config.smtp_host, config.smtp_port)
+    return Services(storage=S3Storage(s3, config.bucket), cache=cache, db=db, mailer=mailer)
+
+### read_settings_file
+yes: none
+why: its whole job is reading the file at the path it was given.
+
+def read_settings_file(path):
+    """The JSON settings stored at `path`."""
+    with open(path, encoding="utf-8") as handle:
+        settings = json.load(handle)
+    if not isinstance(settings, dict):
+        raise ValueError(f"{path} must hold a JSON object")
+    return settings
+    # callers merge these with the defaults
+
+### parse_price_line
+yes: none
+why: builds only value objects (Decimal, a dataclass, a Path), not services.
+
+def parse_price_line(line, root):
+    """A PriceEntry from 'sku;price;image' text."""
+    # one line of the supplier's price file
+    sku, price, image = line.strip().split(";")
+    amount = Decimal(price)
+    if amount < 0:
+        raise ValueError(f"negative price for {sku}")
+    return PriceEntry(sku=sku, price=amount, image=Path(root) / image)
+
+### amortisation_schedule
+yes: none
+why: pure arithmetic on its arguments.
+
+def amortisation_schedule(principal, annual_rate, months):
+    """(month, interest, principal paid, balance) for each month of a loan."""
+    rate = annual_rate / 12
+    payment = principal * rate / (1 - (1 + rate) ** -months) if rate else principal / months
+    balance, rows = principal, []
+    for month in range(1, months + 1):
+        interest = balance * rate
+        balance -= payment - interest
+        rows.append((month, round(interest, 2), round(payment - interest, 2), round(max(balance, 0), 2)))
+    return rows
+
+### deactivate_user_with
+yes: none
+why: the repository arrives as a parameter.
+
+def deactivate_user_with(repository, user_id, reason):
+    """Deactivate a user and record why."""
+    user = repository.get(user_id)
+    if user is None:
+        raise LookupError(user_id)
+    user.active = False
+    user.deactivation_reason = reason
+    repository.save(user)
+    return user
+
+### require_owner
+yes: none
+why: constructs an exception and a log record, not a service.
+
+def require_owner(document, user):
+    """Raise unless `user` owns `document`."""
+    if document.owner_id == user.id:
+        return document
+    error = PermissionDenied(f"{user.login} does not own {document.title}")
+    error.document_id = document.id
+    error.user_id = user.id
+    raise error
+
+### nightly_export_main
+yes: none
+why: main() is the composition root of a command-line tool: it reads the environment and wires the clients.
+
+def nightly_export_main():
+    """Entry point of the nightly export command."""
+    config = Config.from_env(os.environ)
+    client = httpx.Client(base_url=config.api_url, timeout=30)
+    store = ExportStore(Path(config.export_dir))
+    exporter = Exporter(client, store)
+    count = exporter.run(since=date.today() - timedelta(days=1))
+    print(f"exported {count} records")
+    return 0
+
+### latest_rates_with
+yes: none
+why: the session is passed in; the function only uses it.
+
+def latest_rates_with(session, base_currency):
+    """Exchange rates for a base currency."""
+    response = session.get(f"{RATES_URL}/latest", params={"base": base_currency}, timeout=10)
+    response.raise_for_status()
+    rates = response.json()["rates"]
+    if base_currency not in rates:
+        rates[base_currency] = 1
+    return {code: Decimal(str(value)) for code, value in rates.items()}
+
+### fetch_user
+yes: none
+why: a gateway method whose only job is one HTTP call, with the client held by the object.
+
+def fetch_user(self, user_id):
+    """The user record from the identity service."""
+    response = self.client.get(f"/users/{user_id}", timeout=self.timeout)
+    if response.status_code == 404:
+        return None
+    response.raise_for_status()
+    data = response.json()
+    return User(id=data["id"], email=data["email"], name=data.get("name", ""))
+
+### invite_member
+yes: dip
+why: builds a SendGrid client inside the invitation logic.
+
+def invite_member(team, email, inviter):
+    """Invite someone to a team by e-mail."""
+    token = secrets.token_urlsafe(24)
+    team.pending_invites[email] = token
+    client = SendGridAPIClient(os.environ["SENDGRID_KEY"])
+    message = Mail(from_email="team@example.com", to_emails=email,
+                   subject=f"{inviter.name} invited you to {team.name}",
+                   html_content=f"<a href='https://example.com/join/{token}'>Join</a>")
+    client.send(message)
+    return token
+
+### revenue_by_month
+yes: dip
+why: creates a SQLAlchemy engine inside a report query.
+
+def revenue_by_month(year):
+    """Revenue per month for a year."""
+    engine = create_engine("postgresql://reports@db.internal/shop")
+    with engine.connect() as connection:
+        rows = connection.execute(
+            text("SELECT date_trunc('month', paid_at) AS m, SUM(amount) FROM payments "
+                 "WHERE extract(year from paid_at) = :y GROUP BY m ORDER BY m"), {"y": year}
+        ).fetchall()
+    return [(row[0].month, row[1]) for row in rows]
+
+### make_token
+yes: dip
+why: reads time.time() inside token creation, so expiry cannot be tested without waiting.
+
+def make_token(user_id, secret):
+    """A signed token valid for one hour."""
+    expires = int(time.time()) + 3600
+    payload = f"{user_id}:{expires}"
+    signature = hmac.new(secret, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    token = base64.urlsafe_b64encode(f"{payload}:{signature}".encode("utf-8")).decode("ascii")
+    if len(token) > 512:
+        raise ValueError("token too long")
+    return token
+
+### alert_on_failures
+yes: dip
+why: builds a Slack client with a hard-coded token variable inside the alerting rule.
+
+def alert_on_failures(job, failures):
+    """Post to the on-call channel when a job keeps failing."""
+    if failures < 3:
+        return False
+    client = WebClient(token=SLACK_TOKEN)
+    client.chat_postMessage(channel="#on-call", text=f"{job.name} failed {failures} times in a row")
+    job.alerted = True
+    job.save()
+    return True
+
+### country_of
+yes: dip
+why: opens a GeoIP database file inside the request logic.
+
+def country_of(ip_address):
+    """ISO country code of an IP address, or None."""
+    reader = geoip2.database.Reader("/usr/share/GeoIP/GeoLite2-Country.mmdb")
+    try:
+        response = reader.country(ip_address)
+    except geoip2.errors.AddressNotFoundError:
+        return None
+    finally:
+        reader.close()
+    return response.country.iso_code
+
+### new_order
+yes: dip
+why: generates ids and timestamps from global sources inside the entity factory used by business code.
+
+def new_order(customer_id, lines):
+    """A new order for a customer."""
+    if not lines:
+        raise ValueError("an order needs at least one line")
+    order_id = str(uuid.uuid4())
+    created = datetime.now(timezone.utc)
+    total = sum(line.price * line.quantity for line in lines)
+    return Order(id=order_id, customer_id=customer_id, lines=list(lines), total=total, created=created)

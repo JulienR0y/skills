@@ -1,0 +1,774 @@
+Calibration fixtures for the `srp` question, with look-alikes that must answer no.
+
+Format: `### <function name>`, `yes:` (questions that are yes, or `none`), `why:`, a blank line, then the code.
+Every question not listed is a no.
+
+Label policy for this file:
+- srp: the function does two or more separable jobs (for example parsing input, validating it, computing,
+  storing, formatting output, notifying), so a change to one job means editing code that also does the others.
+- An orchestrator that calls one helper per step does one job (coordinating). A long function that does one
+  thing (validating one record with many checks, one parser) is no.
+- Collaborators are passed in, so these fixtures are no for dip.
+Code here is written for calibration only and is never run.
+
+### import_customers
+yes: srp
+why: parses CSV text, validates rows, writes them to the database and e-mails a summary, all inline.
+
+def import_customers(csv_text, db, mailer, admin_email):
+    rows = []
+    for number, line in enumerate(csv_text.splitlines()[1:], 2):
+        name, email, country = [part.strip() for part in line.split(",")]
+        rows.append((number, name, email, country.upper()))
+    errors = []
+    for number, name, email, country in rows:
+        if "@" not in email:
+            errors.append(f"line {number}: bad e-mail {email}")
+        if len(country) != 2:
+            errors.append(f"line {number}: bad country {country}")
+    if errors:
+        mailer.send(admin_email, "Import failed", "\n".join(errors))
+        return 0
+    for _, name, email, country in rows:
+        db.execute("INSERT INTO customers (name, email, country) VALUES (?, ?, ?)", (name, email, country))
+    db.commit()
+    mailer.send(admin_email, "Import done", f"{len(rows)} customers imported")
+    return len(rows)
+
+### monthly_invoice
+yes: srp
+why: computes line totals and tax, renders the invoice as HTML, and stores the file.
+
+def monthly_invoice(customer, usage, rates, storage, month):
+    lines = []
+    subtotal = Decimal(0)
+    for item in usage:
+        price = rates[item.product] * item.quantity
+        subtotal += price
+        lines.append((item.product, item.quantity, price))
+    tax = (subtotal * customer.tax_rate).quantize(Decimal("0.01"))
+    total = subtotal + tax
+    html = ["<html><body>", f"<h1>Invoice for {escape(customer.name)}</h1>", "<table>"]
+    for product, quantity, price in lines:
+        html.append(f"<tr><td>{escape(product)}</td><td>{quantity}</td><td>{price:.2f}</td></tr>")
+    html.append(f"<tr><td>Tax</td><td></td><td>{tax:.2f}</td></tr>")
+    html.append(f"<tr><th>Total</th><th></th><th>{total:.2f}</th></tr>")
+    html.append("</table></body></html>")
+    key = f"invoices/{customer.id}/{month}.html"
+    storage.put(key, "\n".join(html).encode("utf-8"))
+    return key, total
+
+### handle_signup
+yes: srp
+why: validates the form, hashes the password, saves the user, sends the welcome mail and builds the HTTP response.
+
+def handle_signup(form, users, mailer, hasher):
+    email = form.get("email", "").strip().lower()
+    password = form.get("password", "")
+    if "@" not in email:
+        return 400, {"error": "invalid e-mail"}
+    if len(password) < 12:
+        return 400, {"error": "password too short"}
+    if users.exists(email):
+        return 409, {"error": "already registered"}
+    salt = hasher.new_salt()
+    digest = hasher.hash(password.encode("utf-8"), salt)
+    user = users.create(email=email, password_hash=digest, salt=salt)
+    body = f"Welcome {email}! Confirm your address with code {user.confirmation_code}."
+    mailer.send(email, "Welcome", body)
+    return 201, {"id": user.id, "email": email}
+
+### sync_products
+yes: srp
+why: fetches remote records, diffs them against local ones, applies changes and prints a report.
+
+def sync_products(remote, local, out):
+    remote_items = {item["sku"]: item for item in remote.list_products()}
+    local_items = {item.sku: item for item in local.all()}
+    created, updated, removed = [], [], []
+    for sku, item in remote_items.items():
+        if sku not in local_items:
+            local.create(sku=sku, name=item["name"], price=Decimal(item["price"]))
+            created.append(sku)
+        elif local_items[sku].price != Decimal(item["price"]):
+            local.update(sku, price=Decimal(item["price"]))
+            updated.append(sku)
+    for sku in local_items.keys() - remote_items.keys():
+        local.delete(sku)
+        removed.append(sku)
+    out.write(f"created: {len(created)}\n")
+    out.write(f"updated: {len(updated)}\n")
+    out.write(f"removed: {len(removed)}\n")
+    for sku in created + updated + removed:
+        out.write(f"  {sku}\n")
+    return len(created) + len(updated) + len(removed)
+
+### process_upload
+yes: srp
+why: checks the file type, resizes the image, uploads it, writes a database row and logs metrics.
+
+def process_upload(upload, images, storage, db, metrics):
+    if upload.content_type not in ("image/png", "image/jpeg"):
+        raise ValueError("only PNG and JPEG are accepted")
+    if upload.size > 10 * 1024 * 1024:
+        raise ValueError("file too large")
+    image = images.open(upload.stream)
+    if image.width > 2000:
+        ratio = 2000 / image.width
+        image = image.resize((2000, int(image.height * ratio)))
+    data = images.encode(image, "jpeg", quality=85)
+    key = f"uploads/{upload.owner_id}/{upload.id}.jpg"
+    storage.put(key, data)
+    db.execute("INSERT INTO images (id, owner, key, width) VALUES (?, ?, ?, ?)",
+               (upload.id, upload.owner_id, key, image.width))
+    metrics.increment("uploads.accepted")
+    metrics.timing("uploads.bytes", len(data))
+    return key
+
+### run_cli
+yes: srp
+why: parses command-line arguments, reads the rows, computes statistics and writes a formatted table.
+
+def run_cli(argv, read_rows, out):
+    parser = argparse.ArgumentParser(prog="stats")
+    parser.add_argument("path")
+    parser.add_argument("--column", default="value")
+    options = parser.parse_args(argv)
+    values = [float(row[options.column]) for row in read_rows(options.path)]
+    if not values:
+        out.write("no rows\n")
+        return 1
+    mean = statistics.fmean(values)
+    spread = statistics.pstdev(values)
+    out.write(f"{'count':>8} {'mean':>10} {'stdev':>10}\n")
+    out.write(f"{len(values):>8} {mean:>10.3f} {spread:>10.3f}\n")
+    return 0
+
+### checkout
+yes: srp
+why: reserves stock, charges the card, writes the order, sends the receipt e-mail and updates analytics.
+
+def checkout(cart, inventory, payments, orders, mailer, analytics):
+    for line in cart.lines:
+        if inventory.available(line.sku) < line.quantity:
+            raise OutOfStock(line.sku)
+    for line in cart.lines:
+        inventory.reserve(line.sku, line.quantity)
+    total = sum(line.price * line.quantity for line in cart.lines)
+    charge = payments.charge(cart.customer.card_token, total)
+    if not charge.ok:
+        for line in cart.lines:
+            inventory.release(line.sku, line.quantity)
+        raise PaymentDeclined(charge.reason)
+    order = orders.create(cart.customer.id, cart.lines, total, charge.id)
+    receipt = "\n".join(f"{line.quantity} x {line.name}: {line.price * line.quantity:.2f}" for line in cart.lines)
+    mailer.send(cart.customer.email, f"Order {order.number}", receipt + f"\nTotal: {total:.2f}")
+    analytics.track("checkout", customer=cart.customer.id, total=float(total))
+    return order
+
+### nightly_cleanup
+yes: srp
+why: deletes old sessions, compresses log files, recomputes a cache and pages on-call on errors, all in one body.
+
+def nightly_cleanup(db, logs_dir, archiver, cache, pager, now):
+    deleted = db.execute("DELETE FROM sessions WHERE expires_at < ?", (now,)).rowcount
+    compressed = 0
+    for path in logs_dir.glob("*.log"):
+        if path.stat().st_mtime < now.timestamp() - 86400:
+            archiver.compress(path)
+            path.unlink()
+            compressed += 1
+    try:
+        cache.set("popular", db.execute("SELECT id FROM items ORDER BY views DESC LIMIT 50").fetchall())
+    except CacheError as error:
+        pager.page("cache rebuild failed", str(error))
+    if deleted == 0 and compressed == 0:
+        pager.page("nightly cleanup did nothing", "check the scheduler")
+    return deleted, compressed
+
+### markdown_table_to_html
+yes: srp
+why: parses a Markdown table, converts numeric columns, sorts the rows and renders them as HTML.
+
+def markdown_table_to_html(text, sort_column):
+    lines = [line.strip() for line in text.strip().splitlines()]
+    header = [cell.strip() for cell in lines[0].strip("|").split("|")]
+    rows = []
+    for line in lines[2:]:
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        rows.append([float(c) if c.replace(".", "", 1).isdigit() else c for c in cells])
+    index = header.index(sort_column)
+    rows.sort(key=lambda row: row[index])
+    html = ["<table>", "<tr>" + "".join(f"<th>{escape(h)}</th>" for h in header) + "</tr>"]
+    for row in rows:
+        html.append("<tr>" + "".join(f"<td>{escape(str(c))}</td>" for c in row) + "</tr>")
+    html.append("</table>")
+    return "\n".join(html)
+
+### login_view
+yes: srp
+why: rate-limits, authenticates, writes an audit record, sets the session cookie and chooses the redirect.
+
+def login_view(request, users, limiter, audit, sessions):
+    ip = request.remote_addr
+    if limiter.hits(ip) > 5:
+        return Response(status=429)
+    limiter.hit(ip)
+    user = users.find(request.form["login"])
+    if user is None or not user.check_password(request.form["password"]):
+        audit.write("login.failed", ip=ip, login=request.form["login"])
+        return Response(status=401)
+    audit.write("login.ok", ip=ip, user=user.id)
+    token = sessions.create(user.id)
+    response = Response(status=302)
+    response.set_cookie("session", token, httponly=True, secure=True)
+    target = request.args.get("next", "/")
+    response.headers["Location"] = target if target.startswith("/") else "/"
+    return response
+
+### weather_digest
+yes: srp
+why: calls the weather API, converts units, decides the advice text and posts it to chat.
+
+def weather_digest(api, chat, city, channel):
+    data = api.forecast(city)
+    days = []
+    for entry in data["daily"][:3]:
+        celsius = (entry["temp_f"] - 32) * 5 / 9
+        days.append((entry["date"], round(celsius), entry["rain_chance"]))
+    advice = []
+    for day, temp, rain in days:
+        if rain > 60:
+            advice.append(f"{day}: take an umbrella ({rain}% rain)")
+        elif temp > 28:
+            advice.append(f"{day}: hot, {temp}°C")
+        else:
+            advice.append(f"{day}: {temp}°C")
+    chat.post(channel, f"Weather for {city}:\n" + "\n".join(advice))
+    return days
+
+### backup_database
+yes: srp
+why: dumps the database, encrypts the dump, uploads it, prunes old backups and records the result.
+
+def backup_database(db, crypto, bucket, history, keep, today):
+    dump = db.dump()
+    if not dump:
+        raise RuntimeError("empty dump")
+    key_id, ciphertext = crypto.encrypt(dump)
+    name = f"backups/{today:%Y-%m-%d}.sql.enc"
+    bucket.put(name, ciphertext, metadata={"key-id": key_id})
+    names = sorted(bucket.list("backups/"))
+    for old in names[:-keep]:
+        bucket.delete(old)
+    history.append({"date": today.isoformat(), "name": name, "bytes": len(ciphertext)})
+    return name
+
+### grade_and_publish
+yes: srp
+why: grades every answer, computes class statistics, updates the gradebook and e-mails each student.
+
+def grade_and_publish(exam, answers, gradebook, mailer):
+    scores = {}
+    for student, submitted in answers.items():
+        right = [q for q, answer in zip(exam.questions, submitted) if answer == q.correct]
+        scores[student] = sum(question.points for question in right)
+    mean = sum(scores.values()) / len(scores)
+    best = max(scores.values())
+    for student, points in scores.items():
+        gradebook.record(exam.id, student, points)
+        mailer.send(student, f"Your result for {exam.title}",
+                    f"You scored {points}. Class average {mean:.1f}, best {best}.")
+    return scores
+
+### order_status_page
+yes: srp
+why: loads data from three services, computes delivery estimates and renders the page markup.
+
+def order_status_page(order_id, orders, shipping, payments, templates):
+    order = orders.get(order_id)
+    shipment = shipping.track(order.tracking_number) if order.tracking_number else None
+    payment = payments.status(order.payment_id)
+    if shipment and shipment.delivered_at:
+        eta = "Delivered"
+    elif shipment:
+        eta = (shipment.shipped_at + timedelta(days=shipment.transit_days)).strftime("%d %b")
+    else:
+        eta = "Not shipped yet"
+    paid = "Paid" if payment.captured else "Payment pending"
+    lines = "".join(f"<li>{escape(line.name)} x {line.quantity}</li>" for line in order.lines)
+    return templates.render("status.html", number=order.number, eta=eta, paid=paid, lines=lines)
+
+### rotate_keys
+yes: srp
+why: generates a new key, re-encrypts every secret with it, writes an audit log entry and notifies owners.
+
+def rotate_keys(vault, keygen, audit, notifier):
+    old = vault.current_key()
+    new = keygen.generate()
+    vault.add_key(new)
+    changed = []
+    for name in vault.secret_names():
+        plain = vault.decrypt(name, old)
+        vault.store(name, vault.encrypt(plain, new))
+        changed.append(name)
+    vault.retire_key(old)
+    audit.write("keys.rotated", old=old.id, new=new.id, secrets=len(changed))
+    owners = {vault.owner_of(name) for name in changed}
+    for owner in owners:
+        notifier.notify(owner, f"Secrets re-encrypted with key {new.id}")
+    return new.id
+
+### check_error_rates
+yes: srp
+why: parses log lines, aggregates error rates per service and sends alerts above a threshold.
+
+def check_error_rates(lines, threshold, alerts):
+    totals, errors = Counter(), Counter()
+    for line in lines:
+        parts = line.split(" ", 3)
+        if len(parts) < 4:
+            continue
+        service, level = parts[1], parts[2]
+        totals[service] += 1
+        if level == "ERROR":
+            errors[service] += 1
+    alerted = []
+    for service, total in totals.items():
+        rate = errors.get(service, 0) / total
+        if rate > threshold:
+            alerts.send(f"{service}: {rate:.0%} errors over {total} lines")
+            alerted.append(service)
+    return alerted
+
+### export_user_data
+yes: srp
+why: gathers data from several stores, anonymises fields, zips files and e-mails a download link.
+
+def export_user_data(user_id, profiles, orders, messages, archive, mailer, signer):
+    profile = profiles.get(user_id)
+    data = {
+        "profile": {"name": profile.name, "email": profile.email},
+        "orders": [o.to_dict() for o in orders.for_user(user_id)],
+        "messages": [m.text for m in messages.for_user(user_id)],
+    }
+    for order in data["orders"]:
+        order.pop("internal_notes", None)
+        order["card"] = "****" + order["card"][-4:]
+    blob = archive.zip({"export.json": json.dumps(data, indent=2)})
+    key = archive.store(f"exports/{user_id}.zip", blob)
+    link = signer.sign(key, expires_in=86400)
+    mailer.send(profile.email, "Your data export", f"Download it within 24 hours: {link}")
+    return link
+
+### schedule_meeting
+yes: srp
+why: parses free text for a time, finds a common free slot, books rooms and sends invites.
+
+def schedule_meeting(text, people, calendars, rooms, mailer, today):
+    hour = int(text.split(" at ")[1].split(":")[0]) if " at " in text else 10
+    day = today + timedelta(days=1 if "tomorrow" in text else 0)
+    start = datetime.combine(day, time(hour))
+    while any(not calendars.free(person, start, timedelta(hours=1)) for person in people):
+        start += timedelta(minutes=30)
+        if start.hour >= 18:
+            raise LookupError("no common slot today")
+    room = next((r for r in rooms.all() if r.capacity >= len(people) and rooms.free(r, start)), None)
+    if room is None:
+        raise LookupError("no room free")
+    rooms.book(room, start, timedelta(hours=1))
+    for person in people:
+        mailer.send(person.email, "Meeting", f"{start:%d %b %H:%M} in {room.name}")
+    return start, room
+
+### import_customers_pipeline
+yes: none
+why: an orchestrator: each step is one call to a named helper, so its only job is the order of the steps.
+
+def import_customers_pipeline(csv_text, db, mailer, admin_email):
+    """Parse, check, store and announce a customer import."""
+    rows = parse_customer_rows(csv_text)
+    errors = validate_customer_rows(rows)
+    if errors:
+        report_import_errors(mailer, admin_email, errors)
+        return 0
+    store_customers(db, rows)
+    announce_import(mailer, admin_email, len(rows))
+    return len(rows)
+
+### validate_address
+yes: none
+why: many checks, but all of them validate one record; that is one job.
+
+def validate_address(address):
+    """Problems with a postal address, empty when it is valid."""
+    problems = []
+    if not address.name.strip():
+        problems.append("name is missing")
+    if not address.street.strip():
+        problems.append("street is missing")
+    if not address.city.strip():
+        problems.append("city is missing")
+    if address.country not in COUNTRIES:
+        problems.append(f"unknown country {address.country}")
+    if address.country == "US" and not re.fullmatch(r"\d{5}(-\d{4})?", address.postcode):
+        problems.append("US ZIP code must be 5 or 9 digits")
+    if address.country == "GB" and not re.fullmatch(r"[A-Z]{1,2}\d[A-Z\d]? \d[A-Z]{2}", address.postcode):
+        problems.append("UK postcode is malformed")
+    if len(address.street) > 100:
+        problems.append("street is longer than 100 characters")
+    return problems
+
+### invoice_totals
+yes: none
+why: only computes the totals; rendering and storage live elsewhere.
+
+def invoice_totals(usage, rates, tax_rate):
+    """Line totals, subtotal, tax and total for a month of usage."""
+    lines = []
+    for item in usage:
+        price = rates[item.product] * item.quantity
+        lines.append(InvoiceLine(item.product, item.quantity, price))
+    subtotal = sum((line.price for line in lines), Decimal(0))
+    tax = (subtotal * tax_rate).quantize(Decimal("0.01"))
+    return InvoiceTotals(lines=lines, subtotal=subtotal, tax=tax, total=subtotal + tax)
+
+### render_invoice_html
+yes: none
+why: only renders an already computed invoice as HTML.
+
+def render_invoice_html(customer_name, totals):
+    """The invoice as an HTML page."""
+    rows = [f"<tr><td>{escape(line.product)}</td><td>{line.quantity}</td><td>{line.price:.2f}</td></tr>"
+            for line in totals.lines]
+    return "\n".join([
+        "<html><body>",
+        f"<h1>Invoice for {escape(customer_name)}</h1>",
+        "<table>", *rows,
+        f"<tr><td>Tax</td><td></td><td>{totals.tax:.2f}</td></tr>",
+        f"<tr><th>Total</th><th></th><th>{totals.total:.2f}</th></tr>",
+        "</table></body></html>",
+    ])
+
+### tokenize
+yes: none
+why: a long tokenizer loop, but tokenizing is its single job.
+
+def tokenize(expression):
+    """Numbers, names, operators and parentheses of an arithmetic expression."""
+    tokens, i = [], 0
+    while i < len(expression):
+        char = expression[i]
+        if char.isspace():
+            i += 1
+        elif char.isdigit() or char == ".":
+            start = i
+            while i < len(expression) and (expression[i].isdigit() or expression[i] == "."):
+                i += 1
+            tokens.append(("number", expression[start:i]))
+        elif char.isalpha():
+            start = i
+            while i < len(expression) and expression[i].isalnum():
+                i += 1
+            tokens.append(("name", expression[start:i]))
+        elif char in "+-*/()":
+            tokens.append(("op", char))
+            i += 1
+        else:
+            raise SyntaxError(f"unexpected {char!r} at {i}")
+    return tokens
+
+### charge_order
+yes: none
+why: charges a card and handles the decline, nothing else.
+
+def charge_order(payments, order):
+    """Charge the order's card; raise PaymentDeclined when the bank refuses."""
+    if order.total <= 0:
+        raise ValueError("nothing to charge")
+    charge = payments.charge(order.card_token, order.total, idempotency_key=order.id)
+    if not charge.ok:
+        raise PaymentDeclined(charge.reason)
+    order.charge_id = charge.id
+    return charge
+
+### create_project_handler
+yes: none
+why: an HTTP handler that maps the request to one service call and the result to a response.
+
+def create_project_handler(request, projects):
+    """POST /projects."""
+    payload = request.json or {}
+    try:
+        project = projects.create(name=payload.get("name", ""), owner=request.user_id)
+    except ValidationError as error:
+        return 400, {"error": str(error)}
+    except DuplicateName:
+        return 409, {"error": "a project with this name exists"}
+    return 201, {"id": project.id, "name": project.name}
+
+### main
+yes: none
+why: a main() that wires collaborators and runs one command; each step is a call.
+
+def main(argv):
+    """Entry point of the stats command."""
+    # collaborators are module functions, so there is nothing to wire
+    options = parse_options(argv)
+    values = read_column(options.path, options.column)
+    stats = describe(values)
+    print(format_stats(stats))
+    return 0 if stats.count else 1
+
+### product_changes
+yes: none
+why: only computes which products to create, update or remove; applying the changes is elsewhere.
+
+def product_changes(remote_items, local_items):
+    """SKUs to create, update and remove so local matches remote."""
+    remote = {item.sku: item for item in remote_items}
+    local = {item.sku: item for item in local_items}
+    create = sorted(remote.keys() - local.keys())
+    remove = sorted(local.keys() - remote.keys())
+    update = sorted(sku for sku in remote.keys() & local.keys() if remote[sku].price != local[sku].price)
+    return Changes(create=create, update=update, remove=remove)
+
+### apply_event
+yes: none
+why: one job: apply an event to an order's state, with the checks that belong to it.
+
+def apply_event(order, event):
+    """The order after `event`, or ValueError when the event is not allowed."""
+    allowed = TRANSITIONS.get(order.state, {})
+    if event.kind not in allowed:
+        raise ValueError(f"{event.kind} not allowed in state {order.state}")
+    new_state = allowed[event.kind]
+    if new_state is OrderState.SHIPPED and not order.address:
+        raise ValueError("cannot ship without an address")
+    return replace(order, state=new_state, updated_at=event.at)
+
+### error_rates
+yes: none
+why: only computes error rates per service from parsed entries.
+
+def error_rates(entries):
+    """Share of ERROR entries per service."""
+    totals = Counter(entry.service for entry in entries)
+    errors = Counter(entry.service for entry in entries if entry.level == "ERROR")
+    if not totals:
+        return {}
+    rates = {service: errors[service] / count for service, count in totals.items()}
+    return dict(sorted(rates.items()))
+
+### register_device
+yes: srp
+why: validates the request, stores the device, provisions a certificate, and builds the API response.
+
+def register_device(request, devices, ca, clock):
+    serial = request.get("serial", "").strip().upper()
+    model = request.get("model", "")
+    if not re.fullmatch(r"[A-Z0-9]{12}", serial):
+        return 400, {"error": "serial must be 12 letters or digits"}
+    if model not in SUPPORTED_MODELS:
+        return 400, {"error": f"unsupported model {model}"}
+    if devices.find(serial):
+        return 409, {"error": "already registered"}
+    device = devices.add(serial=serial, model=model, registered_at=clock.now())
+    certificate = ca.issue(common_name=serial, days=365)
+    devices.attach_certificate(device.id, certificate.fingerprint)
+    return 201, {"id": device.id, "certificate": certificate.pem}
+
+### payroll_run
+yes: srp
+why: computes gross and net pay, writes payslips, transfers money and books the ledger entries.
+
+def payroll_run(employees, period, bank, ledger, payslips):
+    total = Decimal(0)
+    for employee in employees:
+        gross = employee.monthly_salary + sum(bonus.amount for bonus in employee.bonuses_in(period))
+        tax = (gross * employee.tax_rate).quantize(Decimal("0.01"))
+        pension = (gross * Decimal("0.05")).quantize(Decimal("0.01"))
+        net = gross - tax - pension
+        payslips.write(employee.id, period, gross=gross, tax=tax, pension=pension, net=net)
+        bank.transfer(employee.iban, net, reference=f"Salary {period}")
+        ledger.book("salaries", gross)
+        ledger.book("tax_payable", -tax)
+        total += net
+    ledger.book("bank", -total)
+    return total
+
+### moderate_comment
+yes: srp
+why: normalises the text, scores toxicity, stores the comment, and notifies moderators.
+
+def moderate_comment(comment, classifier, comments, moderators):
+    text = " ".join(comment.text.split())
+    text = re.sub(r"https?://\S+", "[link]", text)
+    if len(text) > 2000:
+        text = text[:2000]
+    score = classifier.toxicity(text)
+    status = "hidden" if score > 0.8 else "review" if score > 0.5 else "visible"
+    stored = comments.save(author=comment.author_id, post=comment.post_id, text=text, status=status)
+    if status != "visible":
+        for moderator in moderators.on_duty():
+            moderator.notify(f"Comment {stored.id} needs a look (toxicity {score:.2f})")
+    return stored
+
+### build_and_deploy
+yes: srp
+why: runs the tests, builds the image, pushes it, updates the deployment and posts to chat.
+
+def build_and_deploy(repo, runner, registry, cluster, chat, version):
+    result = runner.run(["pytest", "-q"], cwd=repo.path)
+    if result.returncode != 0:
+        chat.post("#deploys", f"Tests failed for {version}:\n{result.stdout[-500:]}")
+        return False
+    image = f"{registry.host}/app:{version}"
+    runner.run(["docker", "build", "-t", image, "."], cwd=repo.path, check=True)
+    runner.run(["docker", "push", image], check=True)
+    cluster.set_image("app", image)
+    cluster.wait_for_rollout("app", timeout=300)
+    chat.post("#deploys", f"Deployed {version}")
+    return True
+
+### survey_results
+yes: srp
+why: loads responses, cleans answers, computes percentages and renders a text chart.
+
+def survey_results(responses, question_id):
+    answers = []
+    for response in responses:
+        answer = response.answers.get(question_id)
+        if answer is None:
+            continue
+        answers.append(answer.strip().lower())
+    counts = Counter(answers)
+    total = sum(counts.values())
+    chart = []
+    for option, count in counts.most_common():
+        percent = 100 * count / total
+        chart.append(f"{option:<20} {'#' * int(percent // 2)} {percent:.0f}%")
+    return "\n".join(chart)
+
+### change_password
+yes: srp
+why: checks the old password, enforces the policy, re-hashes, revokes sessions and e-mails the user.
+
+def change_password(user, old, new, hasher, sessions, mailer):
+    if not hasher.verify(old, user.password_hash):
+        raise PermissionError("wrong password")
+    if len(new) < 12 or new.lower() == new or not any(c.isdigit() for c in new):
+        raise ValueError("password too weak")
+    if hasher.verify(new, user.password_hash):
+        raise ValueError("new password must differ")
+    user.password_hash = hasher.hash(new)
+    user.save()
+    revoked = sessions.revoke_all(user.id)
+    mailer.send(user.email, "Password changed", f"Your password was changed; {revoked} sessions were signed out.")
+    return revoked
+
+### reorder_stock
+yes: srp
+why: computes stock levels from movements, decides what to reorder, writes purchase orders and e-mails suppliers.
+
+def reorder_stock(movements, products, purchase_orders, mailer):
+    levels = Counter()
+    for movement in movements:
+        levels[movement.sku] += movement.quantity
+    to_order = [(product, product.reorder_quantity) for product in products
+                if levels[product.sku] < product.reorder_point]
+    for product, quantity in to_order:
+        order = purchase_orders.create(product.supplier_id, product.sku, quantity)
+        mailer.send(product.supplier_email, f"Purchase order {order.number}",
+                    f"Please deliver {quantity} x {product.sku}.")
+    return len(to_order)
+
+### send_newsletter
+yes: srp
+why: selects subscribers, renders a personalised template, sends it and records bounces.
+
+def send_newsletter(issue, subscribers, templates, mailer, bounces):
+    recipients = [s for s in subscribers if s.confirmed and not s.unsubscribed]
+    template = templates.load("newsletter.html")
+    sent = 0
+    for subscriber in recipients:
+        body = template.render(issue=issue, name=subscriber.first_name or "reader",
+                               unsubscribe=f"/unsubscribe/{subscriber.token}")
+        try:
+            mailer.send(subscriber.email, issue.subject, body, html=True)
+            sent += 1
+        except MailBounced as bounce:
+            bounces.record(subscriber.email, bounce.reason)
+    issue.sent_count = sent
+    return sent
+
+### geocode_customer
+yes: srp
+why: cleans the address text, calls the geocoder, picks the best match and saves coordinates.
+
+def geocode_customer(customer, geocoder, customers):
+    parts = [customer.street, customer.postcode, customer.city, customer.country]
+    query = ", ".join(part.strip() for part in parts if part and part.strip())
+    results = geocoder.search(query)
+    if not results:
+        customers.flag(customer.id, "address not found")
+        return None
+    best = max(results, key=lambda result: result.confidence)
+    if best.confidence < 0.6:
+        customers.flag(customer.id, "address uncertain")
+    customers.set_location(customer.id, best.lat, best.lon)
+    return best
+
+### close_month
+yes: srp
+why: reconciles bank lines, books corrections, locks the period and generates the PDF statements.
+
+def close_month(period, bank_lines, ledger, pdfs):
+    unmatched = []
+    for line in bank_lines:
+        entry = ledger.find(amount=line.amount, date=line.date)
+        if entry is None:
+            unmatched.append(line)
+    for line in unmatched:
+        ledger.book("suspense", line.amount, memo=f"unmatched bank line {line.id}")
+    ledger.lock(period)
+    for account in ledger.accounts():
+        pdfs.render("statement.html", account=account, period=period,
+                    lines=ledger.lines(account, period))
+    return len(unmatched)
+
+### bot_reply
+yes: srp
+why: parses the message, looks up an order, formats the answer and logs the conversation.
+
+def bot_reply(message, orders, transcripts):
+    text = message.text.lower()
+    number = next((word for word in text.split() if word.isdigit()), None)
+    if number is None:
+        reply = "Please tell me your order number."
+    else:
+        order = orders.find(number)
+        if order is None:
+            reply = f"I can't find order {number}."
+        else:
+            reply = f"Order {number} is {order.status}; expected {order.eta:%d %b}."
+    transcripts.append(message.user_id, message.text, reply)
+    return reply
+
+### generate_client
+yes: srp
+why: downloads an OpenAPI spec, validates it, generates code and writes the files to disk.
+
+def generate_client(spec_url, http, output_dir):
+    spec = http.get(spec_url).json()
+    if spec.get("openapi", "").split(".")[0] != "3":
+        raise ValueError("only OpenAPI 3 is supported")
+    methods = []
+    for path, operations in spec["paths"].items():
+        for verb, operation in operations.items():
+            name = operation.get("operationId") or f"{verb}_{path.strip('/').replace('/', '_')}"
+            methods.append(f"    def {name}(self, **params):\n        return self._call({verb!r}, {path!r}, params)\n")
+    source = "class Client(BaseClient):\n" + "\n".join(methods)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "client.py").write_text(source, encoding="utf-8")
+    return len(methods)

@@ -1,0 +1,592 @@
+Calibration fixtures for the `misleading` question, with look-alikes that must answer no.
+
+Format: `### <function name>`, `yes:` (questions that are yes, a kind in brackets, or `none`), `why:`, a blank line,
+then the code. Every question not listed is a no.
+
+Label policy for this file:
+- misleading: a reader who trusts the name or the docstring would be wrong about the function: it does
+  something else, more (a getter that writes), less (a delete that only marks), returns another kind of value,
+  or the opposite.
+- A name that announces its side effect (get_or_create, ensure_, pop_, refresh_) is no.
+Code here is written for calibration only and is never run.
+
+### get_user
+yes: misleading
+why: a getter that creates and saves a user when none exists; the name promises a read.
+
+def get_user(store, email):
+    """The user with this e-mail address."""
+    user = store.find_user(email)
+    if user is None:
+        user = User(email=email, created_at=store.now())
+        store.save(user)
+        store.audit("user created", email)
+    return user
+
+### is_valid_order
+yes: misleading
+why: named like a yes/no test, but returns a list of error messages.
+
+def is_valid_order(order):
+    errors = []
+    if not order.lines:
+        errors.append("no lines")
+    if order.total <= 0:
+        errors.append("total must be positive")
+    if order.customer_id is None:
+        errors.append("no customer")
+    return errors
+
+### unique_skus
+yes: misleading, simpler(builtin)
+why: the docstring promises a sorted list but the function returns an unsorted set; the add loop is a set comprehension.
+
+def unique_skus(lines):
+    """A sorted list of the distinct SKUs on the order lines."""
+    skus = set()
+    for line in lines:
+        if line.quantity > 0:
+            skus.add(line.sku.upper())
+    return skus
+    # used by the picking list
+
+### calculate_average
+yes: misleading
+why: named for the average but returns the sum.
+
+def calculate_average(ratings):
+    """The average rating, ignoring missing ones."""
+    present = [rating for rating in ratings if rating is not None]
+    if not present:
+        return 0.0
+    total = sum(present)
+    return round(total, 2)
+    # shown on the product page
+
+### delete_expired_sessions
+yes: misleading
+why: named "delete" but only flags the sessions as expired; nothing is deleted.
+
+def delete_expired_sessions(sessions, now):
+    """Delete sessions whose expiry time has passed."""
+    flagged = 0
+    for session in sessions:
+        if session.expires_at < now and not session.expired:
+            session.expired = True
+            flagged += 1
+    return flagged
+
+### validate_email
+yes: misleading, srp
+why: a validator that also saves the address on the user; the name says it only checks; also: validating and saving are two separable jobs.
+
+def validate_email(user, address):
+    """Check that `address` looks like an e-mail address."""
+    address = address.strip()
+    if "@" not in address or address.startswith("@"):
+        raise ValueError(f"not an e-mail address: {address!r}")
+    user.email = address
+    user.save()
+    return True
+
+### count_active_users
+yes: misleading, simpler(builtin)
+why: named "count" but returns the list of users, not a number; the append loop is a comprehension.
+
+def count_active_users(users, since):
+    """Count the users active since a date."""
+    active = []
+    for user in users:
+        if user.last_seen and user.last_seen >= since:
+            active.append(user)
+    active.sort(key=lambda user: user.last_seen)
+    return active
+
+### send_welcome_email
+yes: misleading
+why: named "send" but only builds the message and returns it; nothing is sent.
+
+def send_welcome_email(user, templates):
+    """Send the welcome e-mail to a new user."""
+    template = templates.get("welcome")
+    subject = template.subject.format(name=user.first_name)
+    body = template.body.format(name=user.first_name, login=user.login)
+    message = EmailMessage()
+    message["To"], message["Subject"] = user.email, subject
+    message.set_content(body)
+    return message
+
+### median
+yes: misleading
+why: the docstring says an empty input raises ValueError, but the function returns None instead.
+
+def median(values):
+    """The median of `values`. Raises ValueError when `values` is empty."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[middle]
+    return (ordered[middle - 1] + ordered[middle]) / 2
+
+### parse_date
+yes: misleading
+why: named "parse_date" but returns a formatted string, not a date.
+
+def parse_date(text):
+    """Parse a date written as DD/MM/YYYY."""
+    day, month, year = text.strip().split("/")
+    if not (1 <= int(month) <= 12):
+        raise ValueError(f"bad month in {text!r}")
+    iso = f"{int(year):04d}-{int(month):02d}-{int(day):02d}"
+    return iso
+    # stored in the export as ISO text
+
+### has_permission
+yes: misleading, srp
+why: a "has" check that grants the permission when it is missing; also: checking, granting and auditing are separable jobs.
+
+def has_permission(user, permission, audit):
+    """Whether `user` holds `permission`."""
+    if permission in user.permissions:
+        return True
+    user.permissions.add(permission)
+    audit.record(user.id, f"granted {permission}")
+    return True
+    # called before every protected action
+
+### get_config
+yes: misleading
+why: a getter that writes a default config file to disk when it is missing.
+
+def get_config(path):
+    """The settings stored at `path`."""
+    if not path.exists():
+        path.write_text(json.dumps(DEFAULT_SETTINGS, indent=2), encoding="utf-8")
+        return dict(DEFAULT_SETTINGS)
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    merged = {**DEFAULT_SETTINGS, **settings}
+    return merged
+
+### remove_duplicates
+yes: misleading
+why: named "remove_duplicates" but returns only the items that were duplicated.
+
+def remove_duplicates(items):
+    """`items` without repeated entries."""
+    seen = set()
+    repeated = []
+    for item in items:
+        if item in seen:
+            repeated.append(item)
+        seen.add(item)
+    return repeated
+
+### to_celsius
+yes: misleading
+why: named "to_celsius" but converts Celsius to Fahrenheit.
+
+def to_celsius(temperature):
+    """Convert a temperature from Fahrenheit to Celsius."""
+    # readings arrive from US stations
+    if temperature < -459.67:
+        raise ValueError("below absolute zero")
+    converted = temperature * 9 / 5 + 32
+    return round(converted, 1)
+    # used by the weather widget
+
+### max_price
+yes: misleading
+why: named "max_price" but returns the lowest price.
+
+def max_price(offers):
+    """The highest price among the offers."""
+    prices = [offer.price for offer in offers if offer.in_stock]
+    if not prices:
+        raise ValueError("no offer in stock")
+    lowest = min(prices)
+    return lowest
+    # shown as "up to" on the listing
+
+### close_connection
+yes: misleading
+why: named "close_connection" but opens a fresh connection and never closes the old one.
+
+def close_connection(pool, connection):
+    """Close a connection and return it to the pool."""
+    if connection.broken:
+        pool.discard(connection)
+    fresh = pool.open()
+    fresh.reset()
+    pool.checked_out.add(fresh)
+    return fresh
+
+### is_empty
+yes: misleading
+why: named "is_empty" but returns True when the basket has items.
+
+def is_empty(basket):
+    """True when the basket holds nothing."""
+    # quantities are never negative
+    if basket.closed:
+        raise ValueError("basket is closed")
+    count = sum(line.quantity for line in basket.lines)
+    return count > 0
+    # used to hide the checkout button
+
+### save_draft
+yes: misleading, srp
+why: named "save_draft" but publishes the post; also: saving, publishing and notifying followers are separable jobs.
+
+def save_draft(post, store):
+    """Save a post as a draft without publishing it."""
+    post.updated_at = store.now()
+    post.status = "published"
+    post.published_at = store.now()
+    store.save(post)
+    store.notify_followers(post.author_id, post.id)
+    return post
+
+### strip_blank_lines
+yes: misleading
+why: the docstring says it changes the list in place, but it returns a new list and leaves the argument as it was.
+
+def strip_blank_lines(lines):
+    """Remove blank lines from `lines` in place."""
+    # trailing spaces are dropped as well
+    if lines is None:
+        raise TypeError("lines must be a list")
+    kept = [line.rstrip() for line in lines if line.strip()]
+    return kept
+    # lines is the caller's buffer
+
+### normalise_whitespace
+yes: misleading
+why: the docstring promises to collapse every run of whitespace, but only the ends are stripped.
+
+def normalise_whitespace(text):
+    """Collapse every run of spaces, tabs and newlines in `text` into one space."""
+    if text is None:
+        return ""
+    cleaned = text.strip()
+    if len(cleaned) > MAX_TITLE:
+        cleaned = cleaned[:MAX_TITLE]
+    return cleaned
+    # used before comparing titles
+
+### last_login
+yes: misleading
+why: named "last_login" but returns the earliest login.
+
+def last_login(events):
+    """When the user last signed in."""
+    logins = [event.at for event in events if event.kind == "login"]
+    if not logins:
+        return None
+    earliest = min(logins)
+    return earliest
+    # shown on the profile page
+
+### cached_exchange_rate
+yes: misleading
+why: the name and docstring promise caching, but every call goes to the service.
+
+def cached_exchange_rate(service, currency):
+    """The exchange rate for a currency, cached for an hour."""
+    rate = service.fetch_rate(currency)
+    if rate is None:
+        raise LookupError(f"no rate for {currency}")
+    if rate <= 0:
+        raise ValueError(f"bad rate for {currency}: {rate}")
+    return rate
+
+### async_upload
+yes: misleading
+why: named "async_upload" and documented as returning at once, but it uploads synchronously and waits.
+
+def async_upload(storage, path, data):
+    """Start uploading `data` in the background and return immediately."""
+    storage.begin(path)
+    for chunk_start in range(0, len(data), CHUNK_SIZE):
+        storage.write(path, data[chunk_start:chunk_start + CHUNK_SIZE])
+    storage.commit(path)
+    storage.wait_until_visible(path)
+    return path
+
+### read_settings
+yes: misleading, srp
+why: named "read_settings" but deletes the file after reading it; also: reading and deleting the file are two separable jobs.
+
+def read_settings(path):
+    """Read the settings file."""
+    text = path.read_text(encoding="utf-8")
+    settings = json.loads(text)
+    path.unlink()
+    if not isinstance(settings, dict):
+        raise ValueError("settings must be a JSON object")
+    return settings
+
+### get_total
+yes: misleading, srp
+why: a getter that also empties the cart; also: computing the total and emptying the cart are two separable jobs.
+
+def get_total(cart):
+    """The cart's total price."""
+    total = sum(line.price * line.quantity for line in cart.lines)
+    cart.lines.clear()
+    cart.updated = True
+    if total < 0:
+        raise ValueError("negative total")
+    return total
+
+### elapsed_ms
+yes: misleading
+why: the name and docstring say milliseconds, but the value is in seconds.
+
+def elapsed_ms(start, end):
+    """Milliseconds between two monotonic timestamps given in seconds."""
+    # both timestamps come from time.monotonic()
+    if end < start:
+        raise ValueError("end before start")
+    elapsed = end - start
+    return round(elapsed, 3)
+    # logged with every request
+
+### safe_divide
+yes: misleading
+why: named "safe_divide" but raises on a zero divisor just like plain division.
+
+def safe_divide(numerator, denominator):
+    """Divide without failing on a zero denominator."""
+    if denominator == 0:
+        raise ZeroDivisionError("denominator is zero")
+    result = numerator / denominator
+    if math.isnan(result):
+        raise ValueError("result is not a number")
+    return result
+
+### print_report
+yes: misleading
+why: named "print_report" but prints nothing; it returns the text.
+
+def print_report(rows):
+    """Print the monthly report to the console."""
+    width = max((len(row.name) for row in rows), default=10)
+    lines = [f"{'Name':<{width}}  Total"]
+    for row in rows:
+        lines.append(f"{row.name:<{width}}  {row.total:>8.2f}")
+    report = "\n".join(lines)
+    return report
+
+### percent_complete
+yes: misleading
+why: the docstring promises a percentage from 0 to 100 but the function returns a fraction from 0 to 1.
+
+def percent_complete(task):
+    """How far along the task is, as a percentage from 0 to 100."""
+    if task.total_steps == 0:
+        return 0.0
+    done = min(task.done_steps, task.total_steps)
+    fraction = done / task.total_steps
+    return round(fraction, 3)
+    # drawn as a progress bar
+
+### archive_documents
+yes: misleading
+why: named "archive" but deletes the documents instead of moving them anywhere.
+
+def archive_documents(store, folder_id, older_than):
+    """Move old documents to the archive."""
+    removed = 0
+    for document in store.list(folder_id):
+        if document.modified < older_than:
+            store.delete(document.id)
+            removed += 1
+    return removed
+
+### get_or_create_user
+yes: none
+why: the name announces that a missing user is created.
+
+def get_or_create_user(store, email):
+    """The user with this e-mail address, created if missing."""
+    user = store.find_user(email)
+    if user is None:
+        user = User(email=email, created_at=store.now())
+        store.save(user)
+        store.audit("user created", email)
+    return user
+
+### is_valid_order_bool
+yes: none
+why: a yes/no test that returns a bool.
+
+def is_valid_order_bool(order):
+    """True when the order can be placed."""
+    if not order.lines:
+        return False
+    if order.total <= 0:
+        return False
+    if order.customer_id is None:
+        return False
+    return True
+
+### validate_and_save_email
+yes: srp
+why: the name says it validates and saves; also: the name is honest, but validating and saving are two separable jobs.
+
+def validate_and_save_email(user, address):
+    """Check `address` and store it on the user."""
+    address = address.strip()
+    if "@" not in address or address.startswith("@"):
+        raise ValueError(f"not an e-mail address: {address!r}")
+    user.email = address
+    user.save()
+    return user
+
+### unique_skus_sorted
+yes: none
+why: returns the sorted list the docstring promises.
+
+def unique_skus_sorted(lines):
+    """A sorted list of the distinct SKUs on the order lines."""
+    skus = {line.sku.upper() for line in lines if line.quantity > 0}
+    ordered = sorted(skus)
+    if len(ordered) > MAX_PICK_LINES:
+        raise ValueError("too many SKUs for one picking list")
+    return ordered
+    # used by the picking list
+
+### ensure_folder
+yes: none
+why: "ensure" announces that the folder is created when missing.
+
+def ensure_folder(path):
+    """Create `path` and its parents if they do not exist; return it."""
+    if path.exists() and not path.is_dir():
+        raise NotADirectoryError(path)
+    path.mkdir(parents=True, exist_ok=True)
+    marker = path / ".keep"
+    if not marker.exists():
+        marker.touch()
+    return path
+
+### pop_next_job
+yes: none
+why: "pop" announces that the job is removed from the queue.
+
+def pop_next_job(queue):
+    """Remove and return the highest-priority job, or None."""
+    if not queue.jobs:
+        return None
+    best = max(queue.jobs, key=lambda job: job.priority)
+    queue.jobs.remove(best)
+    queue.taken += 1
+    return best
+
+### refresh_token
+yes: none
+why: "refresh" announces that the token is replaced and stored.
+
+def refresh_token(session, auth):
+    """Replace the session's access token with a new one."""
+    response = auth.refresh(session.refresh_token)
+    session.access_token = response.access_token
+    session.expires_at = response.expires_at
+    if response.refresh_token:
+        session.refresh_token = response.refresh_token
+    return session
+
+### fahrenheit_to_celsius
+yes: none
+why: the formula matches the name.
+
+def fahrenheit_to_celsius(temperature):
+    """Convert a temperature from Fahrenheit to Celsius."""
+    # readings arrive from US stations
+    if temperature < -459.67:
+        raise ValueError("below absolute zero")
+    converted = (temperature - 32) * 5 / 9
+    return round(converted, 1)
+    # used by the weather widget
+
+### median_value
+yes: none
+why: raises on empty input as the docstring says.
+
+def median_value(values):
+    """The median of `values`. Raises ValueError when `values` is empty."""
+    if not values:
+        raise ValueError("median of nothing")
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[middle]
+    return (ordered[middle - 1] + ordered[middle]) / 2
+
+### load_settings_or_default
+yes: none
+why: the name says a default is used when nothing is stored.
+
+def load_settings_or_default(path):
+    """The settings stored at `path`, or the defaults when there is no file."""
+    if not path.exists():
+        return dict(DEFAULT_SETTINGS)
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(settings, dict):
+        raise ValueError("settings must be a JSON object")
+    return {**DEFAULT_SETTINGS, **settings}
+
+### render_report
+yes: none
+why: "render" says it builds the text; it returns it.
+
+def render_report(rows):
+    """The monthly report as text."""
+    width = max((len(row.name) for row in rows), default=10)
+    lines = [f"{'Name':<{width}}  Total"]
+    for row in rows:
+        lines.append(f"{row.name:<{width}}  {row.total:>8.2f}")
+    report = "\n".join(lines)
+    return report
+
+### mark_expired_sessions
+yes: none
+why: named for marking, and it marks.
+
+def mark_expired_sessions(sessions, now):
+    """Flag sessions whose expiry time has passed; return how many were flagged."""
+    flagged = 0
+    for session in sessions:
+        if session.expires_at < now and not session.expired:
+            session.expired = True
+            flagged += 1
+    return flagged
+
+### build_welcome_message
+yes: none
+why: "build" says it returns the message without sending.
+
+def build_welcome_message(user, templates):
+    """The welcome e-mail for a new user, ready to send."""
+    template = templates.get("welcome")
+    subject = template.subject.format(name=user.first_name)
+    body = template.body.format(name=user.first_name, login=user.login)
+    message = EmailMessage()
+    message["To"], message["Subject"] = user.email, subject
+    message.set_content(body)
+    return message
+
+### first_login
+yes: none
+why: returns the earliest login as the name says.
+
+def first_login(events):
+    """When the user first signed in."""
+    logins = [event.at for event in events if event.kind == "login"]
+    if not logins:
+        return None
+    earliest = min(logins)
+    return earliest
+    # shown on the profile page

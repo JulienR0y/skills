@@ -1,0 +1,1289 @@
+Held-out fixtures: labelled before any Jev answer for them was seen, and never relabelled afterwards.
+(The dead_logic kind names were renamed once, for every fixture alike, when four overlapping kinds
+were merged into two; no yes/no label changed.)
+
+jev_calibrate.py chooses thresholds on the other files only, then checks them here. A block threshold is kept only
+when these functions confirm it; see the module docstring. If a label here turns out wrong, fix it in a new
+held-out file written blind, not by editing this one after reading Jev's answers.
+
+Format: `### <function name>`, `yes:` (questions that are yes, a kind in brackets, or `none`), `why:`, a blank line,
+then the code. Every question not listed is a no. The label policies are the ones stated in the other files.
+
+### settle_bets
+yes: srp
+why: computes payouts, updates balances, writes the ledger and notifies winners in one body.
+
+def settle_bets(match, bets, wallets, ledger, notifier):
+    winners = []
+    for bet in bets:
+        if bet.match_id != match.id:
+            continue
+        won = bet.pick == match.winner
+        payout = bet.stake * bet.odds if won else Decimal(0)
+        wallets.credit(bet.user_id, payout)
+        ledger.record(bet.id, payout, reason="settlement")
+        if won:
+            winners.append((bet.user_id, payout))
+    for user_id, payout in winners:
+        notifier.push(user_id, f"You won {payout:.2f} on {match.name}!")
+    match.settled = True
+    return len(winners)
+
+### onboard_employee
+yes: srp
+why: creates accounts in three systems, orders a laptop, and e-mails the manager.
+
+def onboard_employee(person, directory, payroll, it_shop, mailer):
+    login = (person.first_name[0] + person.last_name).lower()
+    directory.create_account(login, person.email, groups=["staff", person.team])
+    payroll.enrol(person.id, salary=person.salary, iban=person.iban)
+    order = it_shop.order("laptop-standard", ship_to=person.office)
+    mailer.send(person.manager_email, f"{person.first_name} starts {person.start_date:%d %b}",
+                f"Account {login} is ready; laptop order {order.number} is on its way.")
+    return login
+
+### ingest_batch
+yes: srp
+why: decodes a binary batch, filters outliers, stores readings and raises alarms.
+
+def ingest_batch(payload, readings, alarms, limits):
+    count = int.from_bytes(payload[:2], "big")
+    values = []
+    for i in range(count):
+        offset = 2 + i * 6
+        sensor = int.from_bytes(payload[offset:offset + 2], "big")
+        value = int.from_bytes(payload[offset + 2:offset + 6], "big", signed=True) / 100
+        values.append((sensor, value))
+    kept = [(s, v) for s, v in values if -50 <= v <= 150]
+    readings.insert_many(kept)
+    for sensor, value in kept:
+        if value > limits.get(sensor, 100):
+            alarms.raise_alarm(sensor, value)
+    return len(kept)
+
+### book_appointment
+yes: srp
+why: parses the requested slot, checks availability, books it, charges a deposit and sends a confirmation.
+
+def book_appointment(request, calendar, payments, sms):
+    day = date.fromisoformat(request["date"])
+    hour, minute = map(int, request["time"].split(":"))
+    start = datetime.combine(day, time(hour, minute))
+    if not calendar.is_free(request["doctor_id"], start, timedelta(minutes=30)):
+        return {"ok": False, "reason": "slot taken"}
+    booking = calendar.book(request["doctor_id"], request["patient_id"], start)
+    payments.charge(request["card_token"], Decimal("20.00"), reference=booking.id)
+    sms.send(request["phone"], f"Booked for {start:%d %b %H:%M}. Ref {booking.id}")
+    return {"ok": True, "booking": booking.id}
+
+### publish_episode
+yes: srp
+why: transcodes audio, uploads it, updates the RSS feed and announces the episode.
+
+def publish_episode(episode, encoder, storage, feed, social):
+    mp3 = encoder.to_mp3(episode.master_audio, bitrate="128k")
+    duration = encoder.duration(mp3)
+    url = storage.upload(f"episodes/{episode.slug}.mp3", mp3, public=True)
+    feed.add_item(title=episode.title, url=url, duration=duration, published=episode.date)
+    feed.save()
+    social.post(f"New episode: {episode.title} ({duration // 60} min) {url}")
+    episode.published = True
+    return url
+
+### pick_box
+yes: none
+why: one job: choose the smallest box that fits, with a table of boxes passed in.
+
+def pick_box(items, boxes):
+    """The smallest box whose volume and weight limits fit the items."""
+    volume = sum(item.volume for item in items)
+    weight = sum(item.weight for item in items)
+    fitting = [box for box in boxes if box.volume >= volume and box.max_weight >= weight]
+    if not fitting:
+        raise ValueError("no box is large enough")
+    return min(fitting, key=lambda box: box.volume)
+
+### handle_refund
+yes: none
+why: an orchestrator that calls one helper per step.
+
+def handle_refund(request, orders, payments, mailer):
+    """Refund an order: check, refund, record, tell the customer."""
+    # each helper raises on its own failure
+    order = load_refundable_order(orders, request.order_id)
+    refund = issue_refund(payments, order, request.amount)
+    record_refund(orders, order, refund)
+    send_refund_email(mailer, order, refund)
+    return refund.id
+
+### moves_for
+yes: ocp
+why: picks the allowed moves by comparing the piece name to each piece.
+
+def moves_for(piece, square, board):
+    """Squares a chess piece could move to, ignoring checks."""
+    if piece.kind == "rook":
+        return board.lines(square, ORTHOGONAL)
+    if piece.kind == "bishop":
+        return board.lines(square, DIAGONAL)
+    if piece.kind == "queen":
+        return board.lines(square, ORTHOGONAL + DIAGONAL)
+    if piece.kind == "knight":
+        return board.jumps(square, KNIGHT_JUMPS)
+    if piece.kind == "king":
+        return board.steps(square, ORTHOGONAL + DIAGONAL)
+    return board.pawn_moves(square, piece.colour)
+
+### power_command
+yes: ocp
+why: a match on the device type string to build the command.
+
+def power_command(device, on):
+    """The wire command that switches a device on or off."""
+    match device.type:
+        case "bulb":
+            return {"cmd": "light", "state": int(on)}
+        case "plug":
+            return {"cmd": "relay", "value": "ON" if on else "OFF"}
+        case "thermostat":
+            return {"cmd": "mode", "mode": "heat" if on else "off"}
+        case "fan":
+            return {"cmd": "speed", "level": 2 if on else 0}
+    raise ValueError(device.type)
+
+### monthly_interest
+yes: ocp
+why: an elif chain on the account type to choose the interest rule.
+
+def monthly_interest(account):
+    """Interest credited this month."""
+    balance = account.balance
+    if account.type == "savings":
+        rate = Decimal("0.02")
+    elif account.type == "checking":
+        rate = Decimal("0.001")
+    elif account.type == "fixed":
+        rate = Decimal("0.035")
+    elif account.type == "youth":
+        rate = Decimal("0.03") if balance < 5000 else Decimal("0.01")
+    else:
+        rate = Decimal("0")
+    return (balance * rate / 12).quantize(Decimal("0.01"))
+
+### render
+yes: ocp
+why: an isinstance chain over block classes to render each one.
+
+def render(block):
+    """HTML for one content block."""
+    if isinstance(block, Heading):
+        return f"<h{block.level}>{escape(block.text)}</h{block.level}>"
+    if isinstance(block, Paragraph):
+        return f"<p>{escape(block.text)}</p>"
+    if isinstance(block, Image):
+        return f'<img src="{block.url}" alt="{escape(block.alt)}">'
+    if isinstance(block, Quote):
+        return f"<blockquote>{escape(block.text)}</blockquote>"
+    raise TypeError(type(block).__name__)
+
+### nightly_rate
+yes: none
+why: two conditions on the calendar, not a tag dispatch.
+
+def nightly_rate(room, night):
+    """Price of a room for one night."""
+    rate = room.base_rate
+    if night.weekday() >= 4:
+        rate *= Decimal("1.25")
+    if night in room.blackout_dates:
+        raise ValueError(f"{night} is not bookable")
+    return rate.quantize(Decimal("0.01"))
+
+### price_for
+yes: none
+why: looks the pricing strategy up in a registry and calls it.
+
+def price_for(customer, basket, strategies):
+    """Basket price under the customer's pricing strategy."""
+    strategy = strategies.get(customer.pricing)
+    if strategy is None:
+        raise KeyError(f"no pricing strategy {customer.pricing}")
+    price = strategy.price(basket)
+    if price < 0:
+        raise ValueError("negative price")
+    return price
+
+### should_water
+yes: dip
+why: builds an HTTP client for the weather API inside the irrigation rule.
+
+def should_water(garden):
+    """Whether to water the garden today."""
+    client = httpx.Client(base_url="https://api.weather.example", timeout=5)
+    forecast = client.get("/today", params={"lat": garden.lat, "lon": garden.lon}).json()
+    client.close()
+    if forecast["rain_mm"] > 5:
+        return False
+    return garden.soil_moisture < garden.moisture_target
+
+### on_shift
+yes: dip, simpler(builtin)
+why: reads the real clock inside the shift rule; the loop that returns True on a match is any().
+
+def on_shift(nurse):
+    """Whether a nurse is on shift right now."""
+    now = datetime.now()
+    for shift in nurse.shifts:
+        if shift.start <= now < shift.end:
+            return True
+    return False
+    # shifts never overlap
+
+### player_score
+yes: dip
+why: creates a DynamoDB resource inside the lookup.
+
+def player_score(player_id):
+    """A player's best score."""
+    table = boto3.resource("dynamodb").Table("scores")
+    item = table.get_item(Key={"player_id": player_id}).get("Item")
+    if item is None:
+        return 0
+    score = int(item["best"])
+    return max(score, 0)
+
+### monthly_sales
+yes: dip
+why: imports pandas inside the function and reads a hard-coded file.
+
+def monthly_sales():
+    """Sales per month from the export."""
+    # the export is refreshed every night
+    import pandas as pd
+    frame = pd.read_csv("/data/exports/sales.csv", parse_dates=["date"])
+    monthly = frame.groupby(frame["date"].dt.to_period("M"))["amount"].sum()
+    result = {str(period): float(total) for period, total in monthly.items()}
+    return result
+
+### open_issue_count
+yes: dip
+why: reads an API token from the environment and builds a GitHub client inside the logic.
+
+def open_issue_count(repo_name):
+    """Open issues in a repository."""
+    github = Github(os.environ["GITHUB_TOKEN"])
+    repo = github.get_repo(repo_name)
+    issues = repo.get_issues(state="open")
+    count = issues.totalCount
+    if count > 10_000:
+        raise RuntimeError("count looks wrong")
+    return count
+
+### should_water_with
+yes: none
+why: the weather client is injected; the rule only uses it.
+
+def should_water_with(weather, garden):
+    """Whether to water the garden today."""
+    forecast = weather.today(garden.lat, garden.lon)
+    if forecast.rain_mm > 5:
+        return False
+    if garden.soil_moisture is None:
+        raise ValueError("no moisture reading")
+    return garden.soil_moisture < garden.moisture_target
+
+### create_app
+yes: none
+why: building the clients is the factory's job.
+
+def create_app(settings):
+    """The web application with its clients wired in."""
+    app = Flask(__name__)
+    app.config.from_mapping(settings.flask)
+    app.extensions["db"] = create_engine(settings.database_url)
+    app.extensions["mail"] = SmtpMailer(settings.smtp_host)
+    register_routes(app)
+    return app
+
+### fetch_profile
+yes: misleading
+why: a "fetch" that creates a default profile and saves it when none exists.
+
+def fetch_profile(profiles, user_id):
+    """The stored profile of a user."""
+    profile = profiles.get(user_id)
+    if profile is None:
+        profile = Profile(user_id=user_id, theme="light", language="en")
+        profiles.put(profile)
+    return profile
+    # profiles is the key-value store
+
+### is_admin
+yes: misleading
+why: named like a yes/no test but returns the role name.
+
+def is_admin(user):
+    """Whether the user is an administrator."""
+    if user is None:
+        return None
+    roles = sorted(user.roles)
+    best = roles[0] if roles else "guest"
+    return best
+    # roles sort with "admin" first
+
+### meeting_length
+yes: misleading
+why: the docstring promises minutes but the function returns seconds.
+
+def meeting_length(meeting):
+    """Length of the meeting in minutes."""
+    # start and end are timezone-aware
+    if meeting.end <= meeting.start:
+        raise ValueError("meeting ends before it starts")
+    delta = meeting.end - meeting.start
+    seconds = delta.total_seconds()
+    return int(seconds)
+
+### deduplicate_contacts
+yes: misleading
+why: named "deduplicate" but returns every item whose key occurs more than once.
+
+def deduplicate_contacts(contacts):
+    """Contacts with duplicate e-mail addresses removed."""
+    # e-mail addresses compare case-insensitively
+    by_email = defaultdict(list)
+    for contact in contacts:
+        by_email[contact.email.lower()].append(contact)
+    repeated = [group for group in by_email.values() if len(group) > 1]
+    return [contact for group in repeated for contact in group]
+
+### validate_invoice
+yes: misleading, srp
+why: a validator that rewrites and saves the record; checking and fixing and saving are separable jobs.
+
+def validate_invoice(invoice, store):
+    """Check that an invoice is consistent."""
+    total = sum(line.amount for line in invoice.lines)
+    if total != invoice.total:
+        invoice.total = total
+    if invoice.due < invoice.issued:
+        invoice.due = invoice.issued + timedelta(days=30)
+    store.save(invoice)
+    return True
+
+### get_balance
+yes: none
+why: the name and docstring match the body.
+
+def get_balance(ledger, account_id):
+    """The current balance of an account."""
+    # entries are signed amounts
+    entries = ledger.entries_for(account_id)
+    if entries is None:
+        raise LookupError(account_id)
+    balance = sum((entry.amount for entry in entries), Decimal(0))
+    return balance.quantize(Decimal("0.01"))
+
+### ensure_index
+yes: none
+why: "ensure" announces the creation.
+
+def ensure_index(db, table, column):
+    """Create an index on table(column) unless it exists; return its name."""
+    # table and column come from the schema, not from users
+    name = f"idx_{table}_{column}"
+    existing = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
+    if name not in existing:
+        db.execute(f"CREATE INDEX {name} ON {table} ({column})")
+    return name
+
+### checked_in
+yes: structure(list_lookup)
+why: `registered` is a list searched for every badge scan.
+
+def checked_in(scans, registrations):
+    """Badge scans that belong to registered attendees."""
+    registered = [r.badge_id for r in registrations if not r.cancelled]
+    valid = [scan for scan in scans if scan.badge_id in registered]
+    if not valid:
+        raise LookupError("no registered attendee scanned in")
+    valid.sort(key=lambda scan: scan.at)
+    return valid
+
+### low_stock
+yes: structure(list_lookup)
+why: finds each product's stock by scanning a list of (sku, quantity) pairs.
+
+def low_stock(products, stock_rows, threshold):
+    """Products with less stock than the threshold."""
+    low = []
+    for product in products:
+        quantity = 0
+        for sku, count in stock_rows:
+            if sku == product.sku:
+                quantity = count
+        if quantity < threshold:
+            low.append(product)
+    return low
+
+### top_scorer
+yes: structure(parallel_lists), simpler(builtin)
+why: players, goals and assists travel as three lists indexed together; the manual maximum is max(zip(...)).
+
+def top_scorer(players, goals, assists):
+    """The player with the most goals plus half the assists."""
+    best_index, best_score = None, -1.0
+    for index, player in enumerate(players):
+        score = goals[index] + assists[index] / 2
+        if score > best_score:
+            best_index, best_score = index, score
+    if best_index is None:
+        raise ValueError("no players")
+    return players[best_index]
+
+### add_reading
+yes: structure(parallel_lists)
+why: appends to three parallel lists that must be removed from in step.
+
+def add_reading(times, temperatures, humidities, reading, limit):
+    times.append(reading.at)
+    temperatures.append(reading.celsius)
+    humidities.append(reading.humidity)
+    if len(times) > limit:
+        del times[0]
+        del temperatures[0]
+        del humidities[0]
+    return len(times)
+
+### search_repositories
+yes: structure(string_built)
+why: builds a GraphQL query by pasting user input into the text instead of passing variables.
+
+def search_repositories(client, term, first):
+    """Repositories matching a search term."""
+    query = (
+        '{ search(query: "' + term + '", type: REPOSITORY, first: ' + str(first) + ") "
+        "{ nodes { ... on Repository { nameWithOwner stargazerCount } } } }"
+    )
+    data = client.post({"query": query})["data"]["search"]["nodes"]
+    return [(node["nameWithOwner"], node["stargazerCount"]) for node in data]
+
+### comment_html
+yes: structure(string_built)
+why: builds HTML by concatenating unescaped user text.
+
+def comment_html(comment):
+    html = "<div class='comment'>"
+    html += "<b>" + comment.author + "</b>"
+    html += "<p>" + comment.text + "</p>"
+    if comment.edited:
+        html += "<i>edited</i>"
+    html += "</div>"
+    return html
+
+### line_total
+yes: structure(dict_record)
+why: a cart line is a dict with fixed keys read by string throughout.
+
+def line_total(line):
+    """Price of a cart line after its discount."""
+    gross = line["unit_price"] * line["quantity"]
+    if line.get("discount_percent"):
+        gross -= gross * line["discount_percent"] / 100
+    if line["gift_wrap"]:
+        gross += line["wrap_price"]
+    return round(gross, 2)
+
+### checked_in_with_set
+yes: none
+why: the look-alike done right: registered badges are a set.
+
+def checked_in_with_set(scans, registrations):
+    """Badge scans that belong to registered attendees."""
+    registered = {r.badge_id for r in registrations if not r.cancelled}
+    valid = [scan for scan in scans if scan.badge_id in registered]
+    if not valid:
+        raise LookupError("no registered attendee scanned in")
+    valid.sort(key=lambda scan: scan.at)
+    return valid
+
+### line_total_typed
+yes: none
+why: the cart line is a dataclass with typed fields.
+
+def line_total_typed(line: CartLine) -> Decimal:
+    """Price of a cart line after its discount."""
+    gross = line.unit_price * line.quantity
+    if line.discount_percent:
+        gross -= gross * line.discount_percent / 100
+    if line.gift_wrap:
+        gross += line.wrap_price
+    return gross.quantize(Decimal("0.01"))
+
+### has_expired_card
+yes: simpler(builtin)
+why: a loop that only looks for a match and returns a bool.
+
+def has_expired_card(cards, today):
+    """Whether any card on file has expired."""
+    # expiry dates are the last day of the month
+    for card in cards:
+        if card.expires < today:
+            return True
+    return False
+    # used before renewals
+
+### total_runtime
+yes: simpler(builtin)
+why: adds up durations in a loop; sum() does it.
+
+def total_runtime(tracks):
+    """Playlist length in seconds."""
+    seconds = 0
+    for track in tracks:
+        seconds = seconds + track.duration
+    if seconds > 24 * 3600:
+        raise ValueError("playlist longer than a day")
+    return seconds
+
+### leaderboard
+yes: simpler(builtin)
+why: sorts ascending then builds the reverse by hand; sorted(..., reverse=True) does it.
+
+def leaderboard(scores):
+    """Scores from best to worst."""
+    ascending = sorted(scores, key=lambda s: s.points)
+    result = []
+    for index in range(len(ascending) - 1, -1, -1):
+        result.append(ascending[index])
+    return result
+    # ties keep their original order
+
+### orders_by_day
+yes: simpler(stdlib)
+why: groups orders by day with a manual first-item branch.
+
+def orders_by_day(orders):
+    days = {}
+    for order in orders:
+        key = order.placed.date()
+        if key not in days:
+            days[key] = []
+        days[key].append(order)
+    return days
+    # used by the daily report
+
+### first_n
+yes: simpler(stdlib)
+why: takes the first n items of an iterator with a counter and break; itertools.islice does it.
+
+def first_n(iterable, n):
+    """The first `n` items of an iterable, as a list."""
+    taken = []
+    count = 0
+    for item in iterable:
+        if count >= n:
+            break
+        taken.append(item)
+        count += 1
+    return taken
+
+### fits_in_suitcase
+yes: simpler(detour)
+why: every step goes through a single-use variable and a bool flag mirrors a condition.
+
+def fits_in_suitcase(items, limit_kg):
+    total = 0.0
+    for item in items:
+        total += item.weight_kg
+    within = False
+    if total <= limit_kg:
+        within = True
+    answer = within
+    return answer
+
+### breadcrumb
+yes: simpler(builtin)
+why: joins names with " / " by hand, trimming the extra separator.
+
+def breadcrumb(parts):
+    """Breadcrumb text such as 'Home / Shop / Shoes'."""
+    text = ""
+    for part in parts:
+        text = text + part.title + " / "
+    if text:
+        text = text[: -len(" / ")]
+    return text
+
+### busiest_hour
+yes: none
+why: already uses the builtins that fit.
+
+def busiest_hour(visits):
+    """The hour of the day with the most visits."""
+    if not visits:
+        raise ValueError("no visits")
+    by_hour = Counter(visit.at.hour for visit in visits)
+    hour, _ = by_hour.most_common(1)[0]
+    return hour
+    # ties go to the earliest hour seen
+
+### split_until_marker
+yes: none
+why: one pass that splits items in two lists and stops at a sentinel; no single builtin does it.
+
+def split_until_marker(lines, marker):
+    """Header and body lines, split at the first marker line."""
+    header, body, in_body = [], [], False
+    for line in lines:
+        if not in_body and line.strip() == marker:
+            in_body = True
+            continue
+        (body if in_body else header).append(line)
+    return header, body
+
+### weekday_name
+yes: dead_logic(check_never_matters)
+why: a remainder modulo 7 can never be 7.
+
+def weekday_name(day_number):
+    """Name of a weekday from a day count."""
+    index = day_number % 7
+    if index == 7:
+        return "Overflow"
+    names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    return names[index]
+    # day 0 is a Monday
+
+### ticket_price
+yes: dead_logic(check_never_matters)
+why: `age >= 65` is caught by `age >= 18` first, so the senior branch never runs.
+
+def ticket_price(age):
+    """Cinema ticket price for an age."""
+    if age < 12:
+        return Decimal("6.00")
+    if age >= 18:
+        return Decimal("12.00")
+    if age >= 65:
+        return Decimal("8.00")
+    return Decimal("9.00")
+
+### badge_colour
+yes: dead_logic(work_thrown_away), misleading
+why: picks a colour from the theme and then unconditionally replaces it; the docstring says it returns a colour, but it returns (label, colour).
+
+def badge_colour(user, theme):
+    """Colour of the user's badge."""
+    colour = theme.colours.get(user.level, theme.default)
+    if user.is_staff:
+        label = "staff"
+    else:
+        label = user.level
+    colour = "#888888"
+    return label, colour
+
+### reserve
+yes: dead_logic(check_never_matters)
+why: checks `stock.reserved` twice in a row with nothing in between that can change it.
+
+def reserve(stock, quantity):
+    """Reserve items when enough are free."""
+    if stock.available < quantity:
+        raise ValueError("not enough stock")
+    if stock.available < quantity:
+        return False
+    stock.available -= quantity
+    stock.reserved += quantity
+    return True
+
+### add_tag
+yes: dead_logic(work_thrown_away), misleading
+why: `tag.lower()` is thrown away, so tags keep their case although the docstring promises case-insensitive tags.
+
+def add_tag(item, tag):
+    """Attach a tag to an item, case-insensitively."""
+    tag = tag.strip()
+    tag.lower()
+    if tag in item.tags:
+        return False
+    item.tags.add(tag)
+    return True
+
+### first_name
+yes: dead_logic(work_thrown_away), misleading
+why: `name.split()` result is thrown away, so the "first name" is the whole name; the docstring promises the first name.
+
+def first_name(user):
+    """The user's first name."""
+    name = user.full_name.strip()
+    name.split(" ")
+    if not name:
+        return "there"
+    return name
+    # used in greetings
+
+### reserve_safely
+yes: none
+why: the second check runs under the lock, where another thread may have changed the stock.
+
+def reserve_safely(stock, quantity, lock):
+    """Reserve items when enough are free, safe across threads."""
+    if stock.available < quantity:
+        return False
+    with lock:
+        if stock.available < quantity:
+            return False
+        stock.available -= quantity
+        stock.reserved += quantity
+    return True
+
+### unit_factor
+yes: none
+why: an explicit error for a value the validator should have stopped is a guard, not dead code.
+
+def unit_factor(unit):
+    """Factor to convert a mass unit to grams."""
+    factors = {"g": 1, "kg": 1000, "lb": 453.592, "oz": 28.3495}
+    factor = factors.get(unit)
+    if factor is None:
+        raise ValueError(f"unknown unit {unit!r}")
+    return factor
+    # units are validated when the form is read
+
+### wait_until_done
+yes: none
+why: the loop re-reads the status each time, so the check can change.
+
+def wait_until_done(job, poll, max_polls):
+    """Poll a job until it finishes; return its final status."""
+    status = job.status()
+    polls = 0
+    while status == "running" and polls < max_polls:
+        poll()
+        status = job.status()
+        polls += 1
+    return status
+
+### parse_coordinates
+yes: none
+why: a direct parser with validation.
+
+def parse_coordinates(text):
+    """(lat, lon) from text such as '48.85, 2.35'."""
+    parts = [part.strip() for part in text.split(",")]
+    if len(parts) != 2:
+        raise ValueError(f"expected 'lat, lon', got {text!r}")
+    lat, lon = (float(part) for part in parts)
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise ValueError(f"out of range: {text!r}")
+    return lat, lon
+
+### receipt_text
+yes: none
+why: renders a receipt from computed totals; one job.
+
+def receipt_text(order, totals):
+    """Plain-text receipt for an order."""
+    # totals are computed before rendering
+    lines = [f"Order {order.number}", ""]
+    lines += [f"{line.quantity:>3} x {line.name:<30} {line.total:>8.2f}" for line in order.lines]
+    lines += ["", f"{'Subtotal':<36} {totals.subtotal:>8.2f}", f"{'Tax':<36} {totals.tax:>8.2f}"]
+    lines.append(f"{'Total':<36} {totals.total:>8.2f}")
+    return "\n".join(lines)
+
+### age_bucket
+yes: none
+why: ranges, not tags, with a table of bounds.
+
+def age_bucket(age):
+    """Marketing age bucket such as '25-34'."""
+    if age < 0:
+        raise ValueError("age must not be negative")
+    for low, high in AGE_BUCKETS:
+        if low <= age <= high:
+            return f"{low}-{high}"
+    return f"{AGE_BUCKETS[-1][1] + 1}+"
+
+### allow
+yes: none
+why: a small rate limiter with an injected clock.
+
+def allow(bucket, clock, cost=1):
+    """Take `cost` tokens from the bucket if it has them."""
+    now = clock()
+    elapsed = now - bucket.updated
+    bucket.tokens = min(bucket.capacity, bucket.tokens + elapsed * bucket.rate)
+    bucket.updated = now
+    if bucket.tokens < cost:
+        return False
+    bucket.tokens -= cost
+    return True
+
+### test_dead_code_is_reported
+yes: none
+why: a test whose strings hold smelly code as data.
+
+def test_dead_code_is_reported():
+    # the checker runs without a repository here
+    source = "def f(x):\n    return x\n    print(x)\n"
+    kinds = {finding.kind for finding in check(None, source, "pkg/mod.py", None)}
+    assert "unreachable" in kinds
+    assert "unused" not in kinds
+    assert check(source, source, "pkg/mod.py", None) == []
+    assert len(kinds) >= 1
+
+### write_report
+yes: none
+why: writes the given text to the given path; that is its whole job.
+
+def write_report(path, text):
+    """Write a report atomically: to a temporary file, then rename."""
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(text, encoding="utf-8")
+    os.replace(temporary, path)
+    size = path.stat().st_size
+    return size
+    # readers never see a half-written report
+
+### can
+yes: none
+why: the role's permissions come from a table, not branches.
+
+def can(user, action):
+    """Whether a user's role allows an action."""
+    allowed = ROLE_PERMISSIONS.get(user.role)
+    if allowed is None:
+        raise ValueError(f"unknown role {user.role}")
+    if user.suspended:
+        return False
+    return action in allowed
+
+### moving_average
+yes: none
+why: a deque-based moving average, already direct.
+
+def moving_average(values, window):
+    """Average of each window of `window` consecutive values."""
+    if window < 1:
+        raise ValueError("window must be at least 1")
+    recent, total, averages = deque(), 0.0, []
+    for value in values:
+        recent.append(value)
+        total += value
+        if len(recent) > window:
+            total -= recent.popleft()
+        if len(recent) == window:
+            averages.append(total / window)
+    return averages
+
+### plan_delivery_day
+yes: srp
+why: geocodes stops, orders them, books the van and texts the driver.
+
+def plan_delivery_day(stops, geocoder, router, fleet, sms):
+    points = [geocoder.locate(stop.address) for stop in stops]
+    order = router.shortest_tour(points, start=fleet.depot)
+    ordered_stops = [stops[i] for i in order]
+    van = fleet.free_van(capacity=sum(stop.parcels for stop in stops))
+    fleet.book(van, ordered_stops)
+    lines = [f"{n}. {stop.address}" for n, stop in enumerate(ordered_stops, 1)]
+    sms.send(van.driver_phone, "Today's route:\n" + "\n".join(lines))
+    return van.id
+
+### grade_essay
+yes: srp
+why: cleans the essay text, scores it, stores the grade and e-mails feedback.
+
+def grade_essay(essay, scorer, gradebook, mailer):
+    text = re.sub(r"\s+", " ", essay.text).strip()
+    words = len(text.split())
+    if words < 300:
+        grade, feedback = "F", "Too short."
+    else:
+        score = scorer.score(text)
+        grade = "A" if score > 0.85 else "B" if score > 0.7 else "C"
+        feedback = f"Score {score:.2f} over {words} words."
+    gradebook.record(essay.student_id, essay.assignment_id, grade)
+    mailer.send(essay.student_email, f"Grade for {essay.title}", feedback)
+    return grade
+
+### sync_calendar
+yes: srp
+why: pulls remote events, merges them into the local calendar, and writes a change report.
+
+def sync_calendar(remote, local, report):
+    incoming = {event.uid: event for event in remote.events(days=30)}
+    existing = {event.uid: event for event in local.events(days=30)}
+    added = [uid for uid in incoming if uid not in existing]
+    removed = existing.keys() - incoming.keys()
+    for uid in added:
+        local.add(incoming[uid])
+    for uid in removed:
+        local.remove(uid)
+    report.write(f"{len(added)} added, {len(removed)} removed\n")
+    report.flush()
+    return len(added)
+
+### close_ticket
+yes: srp
+why: closes the ticket, bills the time, posts a survey link and updates the dashboard.
+
+def close_ticket(ticket, billing, surveys, dashboard, clock):
+    ticket.status = "closed"
+    ticket.closed_at = clock.now()
+    minutes = sum(entry.minutes for entry in ticket.time_entries)
+    billing.add_line(ticket.customer_id, f"Support ticket {ticket.number}", minutes * RATE_PER_MINUTE)
+    link = surveys.create(ticket.customer_id, about=ticket.number)
+    ticket.comments.append(f"How did we do? {link}")
+    dashboard.decrement("open_tickets")
+    dashboard.increment("closed_today")
+    return ticket
+
+### notification_text
+yes: ocp
+why: picks the notification text by comparing the event name against each event.
+
+def notification_text(event):
+    """Push notification text for an account event."""
+    if event.name == "password_changed":
+        return "Your password was changed."
+    if event.name == "new_device":
+        return f"New sign-in from {event.device}."
+    if event.name == "payment_failed":
+        return "We could not take your payment."
+    if event.name == "plan_upgraded":
+        return f"Welcome to {event.plan}!"
+    return "Something changed on your account."
+
+### compress
+yes: ocp
+why: chooses the compression library by comparing the codec name.
+
+def compress(data, codec):
+    """`data` compressed with the named codec."""
+    if codec == "gzip":
+        return gzip.compress(data)
+    elif codec == "bz2":
+        return bz2.compress(data)
+    elif codec == "lzma":
+        return lzma.compress(data)
+    elif codec == "none":
+        return data
+    raise ValueError(f"unknown codec {codec}")
+
+### status_badge
+yes: ocp
+why: a match statement over order status strings to pick a badge.
+
+def status_badge(order):
+    """Badge label and colour for an order's status."""
+    match order.status:
+        case "pending":
+            return ("Pending", "grey")
+        case "paid":
+            return ("Paid", "blue")
+        case "shipped":
+            return ("Shipped", "purple")
+        case "delivered":
+            return ("Delivered", "green")
+        case "refunded":
+            return ("Refunded", "orange")
+    return ("Unknown", "red")
+
+### hourly_cost
+yes: ocp
+why: an elif chain on the instance size name to pick an hourly price.
+
+def hourly_cost(instance):
+    """Hourly cost of a cloud instance."""
+    size = instance.size
+    if size == "small":
+        price = 0.02
+    elif size == "medium":
+        price = 0.05
+    elif size == "large":
+        price = 0.11
+    elif size == "xlarge":
+        price = 0.24
+    else:
+        raise ValueError(size)
+    return price * instance.count
+
+### to_wire
+yes: ocp
+why: an isinstance chain over message classes to build the wire form.
+
+def to_wire(message):
+    """Wire dictionary for a chat message."""
+    if isinstance(message, TextMessage):
+        return {"t": "text", "body": message.text}
+    if isinstance(message, ImageMessage):
+        return {"t": "image", "url": message.url, "w": message.width}
+    if isinstance(message, VoiceMessage):
+        return {"t": "voice", "url": message.url, "s": message.seconds}
+    if isinstance(message, Reaction):
+        return {"t": "reaction", "emoji": message.emoji, "to": message.target_id}
+    raise TypeError(type(message).__name__)
+
+### checkout_label
+yes: ocp
+why: picks the button label by comparing the language code against each language.
+
+def checkout_label(language):
+    """Text of the checkout button."""
+    if language == "fr":
+        return "Commander"
+    if language == "de":
+        return "Zur Kasse"
+    if language == "es":
+        return "Pagar"
+    if language == "it":
+        return "Vai alla cassa"
+    return "Checkout"
+
+### alert_low_balance
+yes: dip
+why: opens an SMTP connection inside the alerting rule.
+
+def alert_low_balance(account):
+    """E-mail the owner when the balance drops below the limit."""
+    if account.balance >= account.alert_limit:
+        return False
+    with smtplib.SMTP_SSL("mail.example.com", 465) as smtp:
+        smtp.login(MAIL_USER, MAIL_PASSWORD)
+        smtp.sendmail("bank@example.com", account.owner_email,
+                      f"Subject: Low balance\n\nYour balance is {account.balance:.2f}.")
+    return True
+
+### churned_customers
+yes: dip
+why: connects to Postgres inside a report function.
+
+def churned_customers(month):
+    """Customers who cancelled in a month."""
+    connection = psycopg.connect("dbname=shop user=report host=db.internal")
+    with connection, connection.cursor() as cursor:
+        cursor.execute("SELECT id, email FROM customers WHERE cancelled_month = %s", (month,))
+        rows = cursor.fetchall()
+    connection.close()
+    return [Customer(id=row[0], email=row[1]) for row in rows]
+
+### coupon_valid
+yes: dip
+why: reads the real clock in the middle of a coupon rule.
+
+def coupon_valid(coupon, basket):
+    """Whether a coupon applies to a basket right now."""
+    if coupon.used:
+        return False
+    if datetime.utcnow() > coupon.expires_at:
+        return False
+    if basket.total < coupon.min_total:
+        return False
+    return coupon.category in basket.categories
+
+### country_name
+yes: dip
+why: imports requests inside the function and calls the API directly.
+
+def country_name(code):
+    """Full country name for an ISO code."""
+    import requests
+    response = requests.get(f"https://restcountries.example/alpha/{code}", timeout=5)
+    if response.status_code == 404:
+        return None
+    response.raise_for_status()
+    return response.json()["name"]["common"]
+
+### send_reminders
+yes: dip
+why: constructs a concrete mail client inside the reminder logic.
+
+def send_reminders(appointments, tomorrow):
+    """Remind patients of tomorrow's appointments."""
+    mailer = PostmarkClient(server_token=POSTMARK_TOKEN)
+    sent = 0
+    for appointment in appointments:
+        if appointment.start.date() == tomorrow:
+            mailer.emails.send(To=appointment.email, Subject="Reminder", TextBody=appointment.summary())
+            sent += 1
+    return sent
+
+### delete_inactive_accounts
+yes: misleading
+why: named "delete" but only disables the accounts.
+
+def delete_inactive_accounts(accounts, cutoff):
+    """Delete accounts that have not signed in since the cutoff."""
+    disabled = 0
+    for account in accounts:
+        if account.last_login and account.last_login < cutoff and account.enabled:
+            account.enabled = False
+            disabled += 1
+    return disabled
+    # accounts are saved by the caller
+
+### to_json
+yes: misleading
+why: named "to_json" but returns a dict, not JSON text.
+
+def to_json(order):
+    """The order as a JSON string."""
+    # amounts are strings to keep their precision
+    data = {"id": order.id, "total": str(order.total), "lines": len(order.lines)}
+    if order.customer:
+        data["customer"] = order.customer.email
+    data["status"] = order.status
+    return data
+
+### deliverable
+yes: structure(list_lookup)
+why: `blocked` is a list searched for every message.
+
+def deliverable(messages, blocklist_entries):
+    """Messages whose sender is not blocked."""
+    # addresses compare case-insensitively
+    blocked = [entry.address.lower() for entry in blocklist_entries]
+    allowed = [m for m in messages if m.sender.lower() not in blocked]
+    if len(allowed) < len(messages):
+        logger.info("dropped %d blocked messages", len(messages) - len(allowed))
+    return allowed
+
+### deployment_yaml
+yes: structure(string_built)
+why: writes YAML by concatenating strings without quoting values.
+
+def deployment_yaml(name, image, replicas, env):
+    lines = ["apiVersion: apps/v1", "kind: Deployment", "metadata:", "  name: " + name]
+    lines.append("spec:")
+    lines.append("  replicas: " + str(replicas))
+    lines.append("  image: " + image)
+    lines.append("  env:")
+    for key, value in env.items():
+        lines.append("    - name: " + key + "\n      value: " + value)
+    return "\n".join(lines)
+
+### booking_price
+yes: structure(dict_record)
+why: a booking is a dict with fixed keys read by string in the pricing rule.
+
+def booking_price(booking):
+    """Price of a hotel booking."""
+    nights = (booking["check_out"] - booking["check_in"]).days
+    price = nights * booking["nightly_rate"]
+    if booking["breakfast"]:
+        price += nights * booking["guests"] * BREAKFAST_PRICE
+    if booking.get("promo_code") == "EARLY":
+        price *= Decimal("0.9")
+    return price
+
+### nearest_store
+yes: simpler(builtin)
+why: finds the nearest store with a manual minimum; min(stores, key=...) does it.
+
+def nearest_store(stores, location):
+    """The store closest to a location."""
+    nearest = None
+    nearest_distance = float("inf")
+    for store in stores:
+        distance = location.distance_to(store.location)
+        if distance < nearest_distance:
+            nearest, nearest_distance = store, distance
+    return nearest
+
+### browser_share
+yes: simpler(stdlib)
+why: counts browser names by hand; Counter does it.
+
+def browser_share(requests_log):
+    # the log holds one entry per request
+    counts = {}
+    for request in requests_log:
+        browser = request.user_agent.browser or "other"
+        counts[browser] = counts.get(browser, 0) + 1
+    total = sum(counts.values())
+    return {name: count / total for name, count in counts.items()}
+
+### rating_stars
+yes: dead_logic(check_never_matters)
+why: the value was clamped to 0..10 on the line before, so the "above 10" branch never runs.
+
+def rating_stars(rating):
+    """Star string for a rating from 0 to 10."""
+    rating = max(0, min(10, rating))
+    if rating > 10:
+        return "error"
+    full = rating // 2
+    half = rating % 2
+    return "★" * full + ("½" if half else "")
+
+### invoice_amount
+yes: dead_logic(work_thrown_away), misleading
+why: rounds the amount and then restores the unrounded value, although the docstring promises cents.
+
+def invoice_amount(raw):
+    """Amount to invoice, rounded to cents."""
+    amount = Decimal(raw)
+    original = amount
+    amount = amount.quantize(Decimal("0.01"))
+    if amount < 0:
+        raise ValueError("negative amount")
+    amount = original
+    return amount
+
+### subscribe
+yes: dead_logic(check_never_matters)
+why: checks `email` for emptiness twice in a row.
+
+def subscribe(email, newsletter):
+    """Add an e-mail address to the newsletter."""
+    email = email.strip().lower()
+    if not email:
+        raise ValueError("empty e-mail")
+    if not email:
+        return False
+    newsletter.add(email)
+    return True
+
+### requests_allowed
+yes: none
+why: the plan's limit comes from a table.
+
+def requests_allowed(account):
+    """API rate limit for an account's plan."""
+    limit = PLAN_LIMITS.get(account.plan)
+    if limit is None:
+        raise ValueError(f"unknown plan {account.plan}")
+    if account.burst_enabled:
+        limit *= 2
+    return limit
+
+### coupon_valid_at
+yes: none
+why: the current time is a parameter.
+
+def coupon_valid_at(coupon, basket, now):
+    """Whether a coupon applies to a basket at `now`."""
+    if coupon.used:
+        return False
+    if now > coupon.expires_at:
+        return False
+    if basket.total < coupon.min_total:
+        return False
+    return coupon.category in basket.categories
+
+### deployment_manifest
+yes: none
+why: builds the structure as a dict and lets the YAML library write it.
+
+def deployment_manifest(name, image, replicas, env):
+    """Kubernetes deployment manifest as YAML text."""
+    manifest = {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {"name": name},
+        "spec": {"replicas": replicas, "image": image,
+                 "env": [{"name": key, "value": value} for key, value in env.items()]},
+    }
+    return yaml.safe_dump(manifest, sort_keys=False)

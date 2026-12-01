@@ -1,0 +1,612 @@
+Calibration fixtures for the `dead_logic` question, with look-alikes that must answer no.
+
+Format: `### <function name>`, `yes:` (questions that are yes, a kind in brackets, or `none`), `why:`, a blank line,
+then the code. Every question not listed is a no.
+
+Label policy for this file:
+- dead_logic: some logic can never have an effect: a branch or condition that can never be true (or is always
+  true) given the code before it (never_runs), steps that contradict or undo each other (contradiction), a check
+  repeated after it was settled with nothing in between that could change it (repeated_check), a value or a call
+  result thrown away or overwritten before use (unused_result).
+- A second check after something that can change the answer (a lock, a reload, user input), and an explicit
+  `else: raise` for an impossible case, are no.
+Code here is written for calibration only and is never run.
+
+### page_count
+yes: dead_logic(check_never_matters)
+why: a length can never be below zero, so the first branch never runs.
+
+def page_count(items, per_page):
+    """How many pages `items` fills at `per_page` items per page."""
+    if len(items) < 0:
+        raise ValueError("negative number of items")
+    if per_page <= 0:
+        raise ValueError("per_page must be positive")
+    full, rest = divmod(len(items), per_page)
+    return full + (1 if rest else 0)
+
+### letter_grade
+yes: dead_logic(check_never_matters)
+why: `score >= 80` is already caught by `score >= 50`, so the "B" branch can never run.
+
+def letter_grade(score):
+    """Letter grade for a score from 0 to 100."""
+    if score >= 90:
+        return "A"
+    elif score >= 50:
+        return "C"
+    elif score >= 80:
+        return "B"
+    return "F"
+
+### clamp_percent
+yes: dead_logic(check_never_matters)
+why: a number cannot be above 100 and below 0 at once, so the warning never fires.
+
+def clamp_percent(value):
+    """`value` limited to 0..100."""
+    if value > 100 and value < 0:
+        logger.warning("percent %s is out of range", value)
+    if value > 100:
+        return 100
+    if value < 0:
+        return 0
+    return value
+
+### validate_order
+yes: dead_logic(check_never_matters)
+why: `errors` is always empty when it is checked, because nothing has been added to it yet.
+
+def validate_order(order):
+    """Problems with an order, empty when it is valid."""
+    errors = []
+    if errors:
+        return errors
+    if not order.lines:
+        errors.append("order has no lines")
+    if order.total < 0:
+        errors.append("order total is negative")
+    return errors
+
+### parse_count
+yes: dead_logic(check_never_matters)
+why: `count` was just made an int, so the string branch can never run.
+
+def parse_count(raw):
+    """The non-negative item count in `raw`."""
+    count = int(raw)
+    if isinstance(count, str):
+        count = int(count.strip())
+    if count < 0:
+        raise ValueError(f"count must not be negative: {count}")
+    return count
+
+### load_rate
+yes: dead_logic(check_never_matters)
+why: `except Exception` comes first and catches ValueError too, so the ValueError handler never runs.
+
+def load_rate(text):
+    """Exchange rate parsed from `text`, or the default rate."""
+    try:
+        rate = Decimal(text)
+    except Exception:
+        return DEFAULT_RATE
+    except ValueError:
+        logger.warning("bad rate %r", text)
+        return DEFAULT_RATE
+    return rate
+
+### flush
+yes: dead_logic(check_never_matters), misleading
+why: `not items and items` is always false, so the cleanup never runs; also: the docstring promises the queue is cleared; that branch never runs.
+
+def flush(queue):
+    """Send queued items and clear the queue."""
+    items = queue.drain()
+    if not items and items:
+        queue.reset()
+    for item in items:
+        queue.sender.send(item)
+    queue.sent += len(items)
+    return len(items)
+
+### connect
+yes: dead_logic(check_never_matters)
+why: the loop condition is constant False, so the retry body never runs.
+
+def connect(factory, address):
+    """Open a connection to `address`."""
+    connection = factory.open(address)
+    attempts = 0
+    while False:
+        attempts += 1
+        connection = factory.open(address)
+    connection.handshake()
+    return connection
+
+### sorted_names
+yes: dead_logic(check_never_matters)
+why: `names` was sorted on the line before, so the "not sorted" branch never runs.
+
+def sorted_names(people):
+    """Names of people, sorted."""
+    names = sorted(person.name for person in people)
+    if names != sorted(names):
+        names.sort()
+    if not names:
+        raise LookupError("nobody to list")
+    return names
+
+### ticket_action
+yes: dead_logic(check_never_matters)
+why: the function returned for every status except "open" before, so the "closed" branch is never reached.
+
+def ticket_action(ticket):
+    """The next action for a ticket."""
+    if ticket.status != "open":
+        return "ignore"
+    if ticket.status == "closed":
+        return "archive"
+    if ticket.assignee is None:
+        return "assign"
+    return "work"
+
+### request_options
+yes: dead_logic(work_thrown_away)
+why: `timeout` is computed from the config and then unconditionally replaced, so the first computation has no effect.
+
+def request_options(config):
+    """Options for the HTTP client."""
+    # config values come from the [http] section
+    timeout = float(config.get("timeout", 10)) * 1.5
+    retries = int(config.get("retries", 3))
+    timeout = 30.0
+    verify = config.get("verify_tls", True)
+    return {"timeout": timeout, "retries": retries, "verify": verify}
+
+### ranked_scores
+yes: dead_logic(work_thrown_away)
+why: the list is sorted descending, then sorted again ascending, so the first sort and reverse do nothing.
+
+def ranked_scores(scores):
+    """Scores from highest to lowest."""
+    ranked = sorted(scores)
+    ranked.reverse()
+    ranked = sorted(ranked)
+    if not ranked:
+        return []
+    return ranked[::-1]
+
+### roles_for
+yes: dead_logic(work_thrown_away)
+why: adds the default role and removes it again a few lines later, unconditionally.
+
+def roles_for(user, extra_roles):
+    """The roles a user should have."""
+    roles = set(user.roles)
+    roles.add("member")
+    roles.update(extra_roles)
+    roles.discard("member")
+    if user.is_admin:
+        roles.add("admin")
+    return sorted(roles)
+
+### register
+yes: dead_logic(work_thrown_away)
+why: strips and lowercases the email, then puts the raw value back before using it.
+
+def register(raw_email, accounts):
+    """Create an account for an e-mail address."""
+    email = raw_email.strip().lower()
+    if not EMAIL_PATTERN.match(email):
+        raise ValueError(f"invalid e-mail: {raw_email!r}")
+    email = raw_email
+    account = accounts.create(email=email)
+    return account
+
+### apply_flags
+yes: dead_logic(work_thrown_away), misleading
+why: sets `active` from the flag and then sets the opposite under the same condition, so the first branch is undone; also: the docstring promises the flags are copied; beta is undone.
+
+def apply_flags(user, flags):
+    """Copy feature flags onto the user."""
+    if flags.get("beta"):
+        user.beta = True
+    user.locale = flags.get("locale", user.locale)
+    if flags.get("beta"):
+        user.beta = False
+    user.save()
+    return user
+
+### checkout_total
+yes: dead_logic(work_thrown_away)
+why: applies the discount and then divides it back out, so the discount never reaches the total.
+
+def checkout_total(cart, discount_rate):
+    """Total to charge for a cart."""
+    total = sum(line.price * line.quantity for line in cart.lines)
+    total = total * (1 - discount_rate)
+    shipping = cart.shipping_fee
+    total = total / (1 - discount_rate)
+    total += shipping
+    return round(total, 2)
+
+### greeting
+yes: dead_logic(check_never_matters)
+why: `user` is checked for None twice with nothing in between that could change it.
+
+def greeting(user):
+    """A greeting for the signed-in user."""
+    if user is None:
+        raise PermissionError("not signed in")
+    name = user.display_name or user.login
+    if user is None:
+        return "Hello, guest"
+    return f"Hello, {name}"
+
+### transfer
+yes: dead_logic(check_never_matters)
+why: validates the same amount twice in a row with the same rule.
+
+def transfer(source, target, amount):
+    """Move `amount` from one account to another."""
+    if amount <= 0:
+        raise ValueError("amount must be positive")
+    if amount <= 0:
+        raise ValueError("amount must be positive")
+    source.withdraw(amount)
+    target.deposit(amount)
+    return amount
+
+### average_price
+yes: dead_logic(check_never_matters)
+why: returns early when `rows` is empty, then checks it for emptiness again.
+
+def average_price(rows):
+    """Mean price of the rows."""
+    if not rows:
+        return None
+    total = sum(row.price for row in rows)
+    if len(rows) == 0:
+        return 0
+    return total / len(rows)
+
+### notify_overdue
+yes: dead_logic(check_never_matters)
+why: the inner `if` repeats the outer test, so it is always true.
+
+def notify_overdue(invoices, mailer):
+    """E-mail the owner of every overdue invoice."""
+    sent = 0
+    for invoice in invoices:
+        if invoice.overdue:
+            if invoice.overdue:
+                mailer.send(invoice.owner, f"Invoice {invoice.number} is overdue")
+                sent += 1
+    return sent
+
+### to_tags
+yes: dead_logic(check_never_matters)
+why: checks the type of `value` twice in a row; the second check is always true.
+
+def to_tags(value):
+    """A list of tags from a string or a list."""
+    if isinstance(value, str):
+        if isinstance(value, str):
+            value = value.split(",")
+    tags = [tag.strip().lower() for tag in value]
+    if not tags:
+        raise ValueError("no tags")
+    return tags
+
+### region_endpoint
+yes: dead_logic(check_never_matters)
+why: reads `config["region"]` (which raises if missing) and then checks whether the key is present.
+
+def region_endpoint(config):
+    """The API endpoint of the configured region."""
+    region = config["region"]
+    if "region" not in config:
+        raise KeyError("region is not configured")
+    endpoint = f"https://{region}.api.example.com"
+    if region.startswith("eu-"):
+        endpoint += "/v2"
+    return endpoint
+
+### save_name
+yes: dead_logic(work_thrown_away), misleading
+why: `name.strip()` returns a new string that is thrown away, so the name keeps its spaces; also: the docstring promises a cleaned name; it is stored as given.
+
+def save_name(user, name):
+    """Store a cleaned display name."""
+    name.strip()
+    if not name:
+        raise ValueError("name must not be empty")
+    if len(name) > 80:
+        raise ValueError("name is too long")
+    user.display_name = name
+    return user
+
+### write_index
+yes: dead_logic(work_thrown_away), misleading
+why: `sorted(entries)` returns a new list that is thrown away; the entries are written unsorted; also: the docstring promises alphabetical order the body never applies.
+
+def write_index(entries, out):
+    """Write index entries alphabetically."""
+    sorted(entries, key=lambda entry: entry.title.lower())
+    for entry in entries:
+        out.write(f"{entry.title}\t{entry.page}\n")
+    out.flush()
+    return len(entries)
+    # one line per entry
+
+### make_slug
+yes: dead_logic(work_thrown_away)
+why: `slug.replace(...)` returns a new string that is thrown away, so spaces stay in the slug.
+
+def make_slug(title):
+    """URL slug for a title."""
+    slug = title.lower()
+    slug.replace(" ", "-")
+    slug = "".join(char for char in slug if char.isalnum() or char == "-")
+    if not slug:
+        raise ValueError("title has no usable characters")
+    return slug
+
+### as_utc
+yes: dead_logic(work_thrown_away), misleading
+why: datetime.replace returns a new value; the time zone is never attached; also: the docstring promises an aware datetime; a naive one comes back naive.
+
+def as_utc(moment):
+    """`moment` as an aware UTC datetime."""
+    if moment.tzinfo is None:
+        moment.replace(tzinfo=timezone.utc)
+    else:
+        moment = moment.astimezone(timezone.utc)
+    return moment
+    # callers compare these with aware datetimes
+
+### send_report
+yes: dead_logic(work_thrown_away), misleading
+why: `recipients + [admin]` builds a new list that is thrown away, so the admin is never e-mailed; also: the docstring promises the admin gets the report; they never do.
+
+def send_report(report, recipients, admin, mailer):
+    """E-mail the report to the recipients and the admin."""
+    if admin not in recipients:
+        recipients + [admin]
+    for recipient in recipients:
+        mailer.send(recipient, report.subject, report.body)
+    report.sent = True
+    return len(recipients)
+
+### quote
+yes: dead_logic(work_thrown_away)
+why: `price` is fetched from the catalogue and then overwritten before it is read.
+
+def quote(item, catalogue, quantity):
+    """Price for `quantity` of `item`."""
+    # the catalogue holds current prices and volume discounts
+    price = catalogue.price_of(item.sku)
+    discount = catalogue.discount_for(item.sku, quantity)
+    price = item.list_price
+    total = price * quantity * (1 - discount)
+    return round(total, 2)
+
+### find_country
+yes: dead_logic(work_thrown_away), misleading
+why: `code.upper()` result is thrown away, so lower-case codes never match; also: the docstring promises a case-insensitive match the body never does.
+
+def find_country(code, countries):
+    """The country with an ISO code, case-insensitive."""
+    # country codes are stored upper-case
+    code.upper()
+    for country in countries:
+        if country.code == code:
+            return country
+    raise LookupError(f"unknown country code {code}")
+
+### run_job
+yes: dead_logic(work_thrown_away), misleading
+why: computes the elapsed time and throws it away; nothing records the duration; also: the docstring promises the duration is recorded; it is not.
+
+def run_job(job, clock, metrics):
+    """Run a job and record how long it took."""
+    # the clock is injected so tests can control it
+    started = clock.now()
+    result = job.run()
+    clock.now() - started
+    metrics.increment("jobs.completed")
+    return result
+
+### apply_settings
+yes: dead_logic(work_thrown_away), misleading
+why: `settings.get("theme", "light")` looks up a value and discards it; the default is never applied; also: the docstring promises the saved settings are applied; the theme never is.
+
+def apply_settings(window, settings):
+    """Apply saved settings to a window."""
+    settings.get("theme", "light")
+    window.resize(settings.get("width", 800), settings.get("height", 600))
+    if settings.get("maximised"):
+        window.maximise()
+    window.show()
+    return window
+
+### require_positive
+yes: dead_logic(work_thrown_away)
+why: the formatted message is built and thrown away; the exception carries no detail.
+
+def require_positive(name, value):
+    """Raise when a setting is not a positive number."""
+    # returns the value so callers can chain it
+    if value > 0:
+        return value
+    "{} must be positive, got {}".format(name, value)
+    raise ValueError(name)
+    # called while loading settings
+
+### cached_token
+yes: none
+why: the second check runs after taking the lock, when another thread may have filled the cache.
+
+def cached_token(cache, lock, fetch):
+    """A token from the cache, fetched once across threads."""
+    # the fast path skips the lock once the token is there
+    if cache.token is None:
+        with lock:
+            if cache.token is None:
+                cache.token = fetch()
+    return cache.token
+
+### feature_enabled
+yes: none
+why: checks the config, reloads it, and checks again; the reload can change the answer.
+
+def feature_enabled(config, name):
+    """Whether a feature is on, reloading the config once if it is unknown."""
+    if name in config.features:
+        return config.features[name]
+    config.reload()
+    if name in config.features:
+        return config.features[name]
+    return False
+
+### shipping_days
+yes: ocp
+why: the closing raise for values the enum should never have is a deliberate guard, not dead logic; the if chain over enum members is a lookup table written as branches.
+
+def shipping_days(method):
+    """Delivery time in working days for a shipping method."""
+    if method is Shipping.STANDARD:
+        return 5
+    if method is Shipping.EXPRESS:
+        return 2
+    if method is Shipping.PICKUP:
+        return 0
+    raise ValueError(f"unknown shipping method {method}")
+
+### write_sorted_index
+yes: none
+why: list.sort() works in place, so calling it on its own line is correct.
+
+def write_sorted_index(entries, out):
+    """Write index entries alphabetically."""
+    # entries is the caller's own list and may be reordered
+    entries.sort(key=lambda entry: entry.title.lower())
+    for entry in entries:
+        out.write(f"{entry.title}\t{entry.page}\n")
+    out.flush()
+    return len(entries)
+
+### save_display_name
+yes: none
+why: the stripped value is assigned and used.
+
+def save_display_name(user, name):
+    """Store a cleaned display name."""
+    name = name.strip()
+    if not name:
+        raise ValueError("name must not be empty")
+    if len(name) > 80:
+        raise ValueError("name is too long")
+    user.display_name = name
+    return user
+
+### ask_age
+yes: none
+why: asks again until the input is valid; the repeated check sees new input each time.
+
+def ask_age(prompt):
+    """Ask until the user types a whole number from 0 to 150."""
+    while True:
+        answer = prompt("Age: ").strip()
+        if not answer.isdigit():
+            continue
+        age = int(answer)
+        if 0 <= age <= 150:
+            return age
+
+### port_from_env
+yes: none
+why: the default is used only when parsing fails, so both paths can run.
+
+def port_from_env(env):
+    """The port to listen on: PORT when it is a number, else 8080."""
+    raw = env.get("PORT", "")
+    try:
+        port = int(raw)
+    except ValueError:
+        port = 8080
+    if not 0 < port < 65536:
+        raise ValueError(f"port out of range: {port}")
+    return port
+
+### full_name
+yes: none
+why: the two None checks test different variables.
+
+def full_name(person):
+    """First and last name, whichever are present."""
+    first, last = person.first_name, person.last_name
+    if first is None and last is None:
+        return "(no name)"
+    if first is None:
+        return last
+    if last is None:
+        return first
+    return f"{first} {last}"
+
+### display_currency
+yes: none
+why: the default set before the branch is used when the branch does not replace it.
+
+def display_currency(amount, locale):
+    """`amount` formatted for a locale."""
+    symbol = "$"
+    if locale.startswith("fr"):
+        symbol = "€"
+    elif locale.startswith("ja"):
+        symbol = "¥"
+    text = f"{amount:,.2f}"
+    return f"{symbol}{text}" if symbol != "€" else f"{text} {symbol}"
+
+### drain
+yes: none
+why: each check reads state the loop changes.
+
+def drain(queue, handler, limit):
+    """Handle up to `limit` messages; return how many were handled."""
+    handled = 0
+    while handled < limit:
+        message = queue.pop()
+        if message is None:
+            break
+        handler(message)
+        handled += 1
+    return handled
+
+### add_admin
+yes: none
+why: list.append mutates in place; nothing is discarded.
+
+def add_admin(recipients, admin):
+    """Recipients with the admin added once."""
+    recipients = list(recipients)
+    if admin not in recipients:
+        recipients.append(admin)
+    recipients.sort()
+    if not recipients:
+        raise ValueError("no recipients")
+    return recipients
+
+### conversion_rate
+yes: none
+why: the zero check protects the division that follows; both outcomes happen.
+
+def conversion_rate(visits, purchases):
+    """Share of visits that ended in a purchase."""
+    if visits == 0:
+        return 0.0
+    rate = purchases / visits
+    if rate > 1:
+        raise ValueError("more purchases than visits")
+    return round(rate, 4)

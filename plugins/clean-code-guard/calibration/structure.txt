@@ -1,0 +1,710 @@
+Calibration fixtures for the `structure` question, with look-alikes that must answer no.
+
+Format: `### <function name>`, then `yes:` with the questions that are yes for this function (a kind in brackets,
+or `none`), then `why:` with the reason, a blank line and the code. Every question not listed is a no.
+
+Label policy for this file:
+- structure: the data sits in a container that does not fit its use: a list searched for membership or by key
+  in a loop, lists kept in step by index, JSON/CSV/SQL/XML/URL/path text built from strings, a dict with fixed
+  keys used as a record.
+- simpler: only when, with the same containers, a shorter direct computation exists (a comprehension, zip, a
+  builtin). Moving to a better container is the structure question, not this one.
+Code here is written for calibration only and is never run.
+
+### active_orders_for_customers
+yes: structure(list_lookup)
+why: `customer_ids` is a list searched once per order; a set answers each test at once.
+
+def active_orders_for_customers(customers, orders):
+    """Orders placed by customers whose account is active."""
+    customer_ids = [customer.id for customer in customers if customer.active]
+    matching = [order for order in orders if order.customer_id in customer_ids]
+    matching.sort(key=lambda order: order.placed_at)
+    if not matching:
+        raise LookupError("no active customer has orders")
+    return matching
+
+### unique_emails
+yes: structure(list_lookup)
+why: dedupes by searching the growing list `seen` on every row; a set fits.
+
+def unique_emails(rows):
+    seen = []
+    result = []
+    for row in rows:
+        email = row["email"].strip().lower()
+        if email in seen:
+            continue
+        seen.append(email)
+        result.append(row)
+    return result
+
+### total_for_cart
+yes: structure(list_lookup)
+why: scans a list of (sku, price) pairs for a key, once per sku in the cart; a dict keyed by sku fits.
+
+def total_for_cart(cart_skus, price_list):
+    total = 0.0
+    for sku in cart_skus:
+        price = None
+        for known_sku, known_price in price_list:
+            if known_sku == sku:
+                price = known_price
+                break
+        if price is None:
+            raise KeyError(sku)
+        total += price
+    return total
+
+### flag_posts
+yes: structure(list_lookup)
+why: `banned` is a list searched for every word of every post.
+
+def flag_posts(posts, banned_words):
+    banned = [w.lower() for w in banned_words]
+    flagged = []
+    for post in posts:
+        words = post.body.lower().split()
+        hits = [w for w in words if w in banned]
+        if hits:
+            flagged.append((post.id, hits))
+    return flagged
+
+### users_missing_permissions
+yes: structure(list_lookup)
+why: `granted` is a list of names searched once per required permission, for every user.
+
+def users_missing_permissions(users, required):
+    """Map each user's login to the required permissions they lack."""
+    report = {}
+    for user in users:
+        granted = [p.name for p in user.permissions]
+        missing = [name for name in required if name not in granted]
+        if missing:
+            report[user.login] = missing
+    return report
+
+### employees_with_department
+yes: structure(list_lookup)
+why: joins two record lists by scanning `departments` for each employee; a dict from department id is the join.
+
+def employees_with_department(employees, departments):
+    rows = []
+    for employee in employees:
+        department_name = "unknown"
+        for department in departments:
+            if department["id"] == employee["department_id"]:
+                department_name = department["name"]
+        rows.append({"name": employee["name"], "department": department_name})
+    return rows
+
+### new_records
+yes: structure(list_lookup)
+why: `imported_ids` is a list of every id in the database, searched for each incoming record.
+
+def new_records(incoming, db):
+    """Incoming records whose external id is not in the database yet, in arrival order."""
+    imported_ids = list(db.all_ids())
+    fresh = [record for record in incoming if record.external_id not in imported_ids]
+    skipped = len(incoming) - len(fresh)
+    if skipped:
+        db.log_skipped(skipped)
+    return fresh
+
+### tag_returning_customers
+yes: structure(list_lookup)
+why: `previous_ids` is a list searched once per order.
+
+def tag_returning_customers(orders, previous_customers):
+    """Mark each order whose customer ordered before."""
+    previous_ids = [customer.id for customer in previous_customers]
+    for order in orders:
+        order.returning = order.customer_id in previous_ids
+        if order.returning:
+            order.discount = max(order.discount, RETURNING_DISCOUNT)
+    return orders
+
+### shared_tags
+yes: structure(list_lookup)
+why: intersects two tag lists by scanning one for every item of the other; sets fit.
+
+def shared_tags(article, other):
+    """Tags both articles carry, in the first article's order."""
+    mine = [tag.lower() for tag in article.tags]
+    theirs = [tag.lower() for tag in other.tags]
+    common = []
+    for tag in mine:
+        if tag in theirs and tag not in common:
+            common.append(tag)
+    return common
+
+### grade_students
+yes: structure(parallel_lists)
+why: names, scores and passed are three lists kept in step by index instead of one list of records.
+
+def grade_students(results):
+    names = []
+    scores = []
+    passed = []
+    for result in results:
+        names.append(result["student"])
+        scores.append(result["score"])
+        passed.append(result["score"] >= 50)
+    return names, scores, passed
+
+### format_report
+yes: structure(parallel_lists), simpler(builtin)
+why: walks parallel lists by position; besides records, zip() would walk them directly instead of indexing.
+
+def format_report(hostnames, cpu_loads, memory_loads):
+    lines = []
+    for index, hostname in enumerate(hostnames):
+        cpu = cpu_loads[index]
+        memory = memory_loads[index]
+        status = "busy" if cpu > 0.8 or memory > 0.8 else "ok"
+        lines.append(f"{hostname:20} cpu={cpu:.0%} mem={memory:.0%} {status}")
+    return "\n".join(lines)
+
+### sort_by_due_date
+yes: structure(parallel_lists), simpler(builtin)
+why: sorts indexes and reorders two lists to match; besides records, sorted(zip(...)) does this directly.
+
+def sort_by_due_date(titles, due_dates):
+    order = sorted(range(len(due_dates)), key=lambda i: due_dates[i])
+    sorted_titles = []
+    sorted_dates = []
+    for i in order:
+        sorted_titles.append(titles[i])
+        sorted_dates.append(due_dates[i])
+    return sorted_titles, sorted_dates
+
+### remove_product
+yes: structure(parallel_lists)
+why: deleting one product means deleting the same index from three lists kept in step.
+
+def remove_product(sku, skus, prices, stock):
+    if sku not in skus:
+        return False
+    position = skus.index(sku)
+    del skus[position]
+    del prices[position]
+    del stock[position]
+    return True
+
+### upsert_city
+yes: structure(parallel_lists)
+why: a city is spread over three lists that every insert and update must touch at the same index.
+
+def upsert_city(name, lat, lon, names, lats, lons):
+    if name in names:
+        index = names.index(name)
+        lats[index] = lat
+        lons[index] = lon
+        return index
+    names.append(name)
+    lats.append(lat)
+    lons.append(lon)
+    return len(names) - 1
+
+### record_event
+yes: structure(parallel_lists)
+why: an event log stored as three lists (timestamps, kinds, payloads) that must always grow and shrink together.
+
+def record_event(log, kind, payload, clock):
+    log["timestamps"].append(clock.now())
+    log["kinds"].append(kind)
+    log["payloads"].append(payload)
+    if len(log["timestamps"]) > 1000:
+        log["timestamps"].pop(0)
+        log["kinds"].pop(0)
+        log["payloads"].pop(0)
+    return len(log["timestamps"])
+
+### role_of
+yes: structure(parallel_lists)
+why: finds a user's role by locating the name's index in one list and reading the other list there.
+
+def role_of(username, usernames, roles):
+    if username not in usernames:
+        raise LookupError(f"no role recorded for {username}")
+    position = usernames.index(username)
+    role = roles[position]
+    if role is None:
+        raise LookupError(f"{username} has no role yet")
+    return role
+
+### split_columns
+yes: structure(parallel_lists)
+why: turns rows into one list per column that callers must then index in step.
+
+def split_columns(rows):
+    """Columns of the sales table, one list per column."""
+    dates, regions, amounts = [], [], []
+    for row in rows:
+        dates.append(row.date)
+        regions.append(row.region)
+        amounts.append(row.amount)
+    if not dates:
+        raise ValueError("no rows")
+    return dates, regions, amounts
+
+### user_json
+yes: structure(string_built)
+why: builds a JSON document by string concatenation, with no escaping of quotes in names; json.dumps fits.
+
+def user_json(user):
+    parts = []
+    parts.append('"id": ' + str(user.id))
+    parts.append('"name": "' + user.name + '"')
+    parts.append('"admin": ' + ("true" if user.is_admin else "false"))
+    tags = ", ".join('"' + t + '"' for t in user.tags)
+    parts.append('"tags": [' + tags + "]")
+    return "{" + ", ".join(parts) + "}"
+
+### alert_payload
+yes: structure(string_built)
+why: formats a JSON request body with an f-string; a message containing a quote breaks it.
+
+def alert_payload(channel, message, severity):
+    level = severity.upper()
+    body = (
+        f'{{"channel": "{channel}", '
+        f'"text": "[{level}] {message}", '
+        f'"mrkdwn": true}}'
+    )
+    return body.encode("utf-8")
+
+### find_users
+yes: structure(string_built)
+why: builds SQL by pasting user input into the text; the query should take parameters.
+
+def find_users(cursor, name, min_age):
+    query = "SELECT id, name, age FROM users WHERE 1 = 1"
+    if name:
+        query += " AND name LIKE '%" + name + "%'"
+    if min_age is not None:
+        query += " AND age >= " + str(min_age)
+    query += " ORDER BY name"
+    cursor.execute(query)
+    return cursor.fetchall()
+
+### save_measurements
+yes: structure(string_built)
+why: inserts rows with an f-string per row instead of a parameterised executemany.
+
+def save_measurements(connection, sensor, readings):
+    cursor = connection.cursor()
+    for reading in readings:
+        cursor.execute(
+            f"INSERT INTO readings (sensor, taken_at, value) "
+            f"VALUES ('{sensor}', '{reading.taken_at.isoformat()}', {reading.value})"
+        )
+    connection.commit()
+    return len(readings)
+
+### search_url
+yes: structure(string_built)
+why: assembles a query string by joining key=value pairs without encoding; urllib.parse.urlencode builds it.
+
+def search_url(base, term, page, filters):
+    """The search page URL for a term, a page and extra filters."""
+    params = ["q=" + term, "page=" + str(page)]
+    params += [key + "=" + str(value) for key, value in filters.items()]
+    url = base
+    if not url.endswith("/"):
+        url += "/"
+    return url + "search?" + "&".join(params)
+
+### report_path
+yes: structure(string_built)
+why: builds file paths by gluing strings with "/", which breaks on Windows and doubled separators; pathlib fits.
+
+def report_path(root, year, month, name):
+    """Where the monthly CSV report for `name` is written."""
+    folder = root + "/" + str(year) + "/" + str(month).zfill(2)
+    filename = name.replace(" ", "_") + ".csv"
+    full = folder + "/" + filename
+    if "//" in full:
+        full = full.replace("//", "/")
+    return full
+
+### write_contacts
+yes: structure(string_built)
+why: writes CSV by joining fields with commas, so a field containing a comma or quote corrupts the file.
+
+def write_contacts(path, contacts):
+    """Write `contacts` to `path` as CSV and return how many were written."""
+    with open(path, "w", encoding="utf-8") as out:
+        out.write("name,email,company\n")
+        for contact in contacts:
+            line = contact.name + "," + contact.email + "," + contact.company
+            out.write(line + "\n")
+    return len(contacts)
+
+### feed_xml
+yes: structure(string_built)
+why: emits XML by concatenating tags around unescaped values; an & in a title produces invalid XML.
+
+def feed_xml(items):
+    out = "<rss><channel>"
+    for item in items:
+        out += "<item>"
+        out += "<title>" + item.title + "</title>"
+        out += "<link>" + item.url + "</link>"
+        out += "</item>"
+    out += "</channel></rss>"
+    return out
+
+### settings_from_text
+yes: structure(string_built)
+why: settings are saved in a home-made "k1=v1;k2=v2" string with its own escaping; a dict stored as JSON fits.
+
+def settings_from_text(text):
+    """Settings stored as 'k1=v1;k2=v2' by save_settings."""
+    settings = {}
+    for pair in text.split(";"):
+        if not pair:
+            continue
+        key, _, value = pair.partition("=")
+        settings[key] = value.replace("\\;", ";")
+    return settings
+
+### order_summary
+yes: structure(dict_record)
+why: an order is passed around as a dict with fixed keys read by string in several places; a dataclass fits.
+
+def order_summary(order):
+    subtotal = sum(line["qty"] * line["unit_price"] for line in order["lines"])
+    discount = subtotal * order["discount_rate"]
+    shipping = 0 if subtotal > 100 else order["shipping_fee"]
+    return {
+        "order_id": order["id"],
+        "customer": order["customer_name"],
+        "total": round(subtotal - discount + shipping, 2),
+    }
+
+### connect_options
+yes: structure(dict_record)
+why: configuration read as a dict of fixed keys, each looked up by string with defaults scattered in the code.
+
+def connect_options(config):
+    """Database connection options from the parsed config file."""
+    host = config.get("host", "localhost")
+    port = int(config.get("port", 5432))
+    timeout = float(config.get("timeout_seconds", 5))
+    use_tls = config.get("tls", False)
+    retries = config.get("retries", 3)
+    return {"dsn": f"{host}:{port}", "timeout": timeout, "tls": use_tls, "retries": retries}
+
+### midpoint_and_distance
+yes: structure(dict_record)
+why: geometry done on dicts with keys "x" and "y" built and read by string; a small dataclass or tuple fits.
+
+def midpoint_and_distance(a, b):
+    middle = {
+        "x": (a["x"] + b["x"]) / 2,
+        "y": (a["y"] + b["y"]) / 2,
+    }
+    dx = b["x"] - a["x"]
+    dy = b["y"] - a["y"]
+    distance = (dx * dx + dy * dy) ** 0.5
+    return {"middle": middle, "distance": distance}
+
+### promote
+yes: structure(dict_record)
+why: employee records are dicts with fixed keys, mutated by string key.
+
+def promote(employee, new_title, raise_percent):
+    """Give `employee` a new title and a raise, and record both in its history."""
+    employee["title"] = new_title
+    employee["salary"] = round(employee["salary"] * (1 + raise_percent / 100), 2)
+    employee["history"].append({"title": new_title, "salary": employee["salary"]})
+    if employee["salary"] > 200_000:
+        employee["band"] = "executive"
+    return employee
+
+### parse_version
+yes: structure(dict_record)
+why: returns a dict with fixed keys that every caller unpacks by string; a NamedTuple or dataclass fits.
+
+def parse_version(text):
+    major, minor, patch = text.strip().lstrip("v").split(".")
+    return {
+        "major": int(major),
+        "minor": int(minor),
+        "patch": int(patch),
+        "is_prerelease": int(major) == 0,
+    }
+
+### shipping_label
+yes: structure(dict_record)
+why: an address travels as a dict whose keys every function must spell the same way; a dataclass names them.
+
+def shipping_label(address):
+    lines = [address["name"]]
+    if address.get("company"):
+        lines.append(address["company"])
+    lines.append(address["street"])
+    lines.append(f'{address["postcode"]} {address["city"]}')
+    lines.append(address["country"].upper())
+    return "\n".join(lines)
+
+### apply_discount
+yes: structure(dict_record)
+why: a discount rule is a dict with fixed keys ("min_total", "percent", "max_saving") read by string.
+
+def apply_discount(total, rule):
+    """The total after `rule`, if the order qualifies for it."""
+    if total < rule["min_total"]:
+        return total
+    reduced = total * (1 - rule["percent"] / 100)
+    if rule.get("max_saving") is not None:
+        reduced = max(reduced, total - rule["max_saving"])
+    return round(reduced, 2)
+
+### active_orders_with_set
+yes: none
+why: the look-alike done right: customer ids go into a set before the loop.
+
+def active_orders_with_set(customers, orders):
+    """Orders placed by customers whose account is active, oldest first."""
+    active_ids = {customer.id for customer in customers if customer.active}
+    matching = [order for order in orders if order.customer_id in active_ids]
+    matching.sort(key=lambda order: order.placed_at)
+    if not matching:
+        raise LookupError("no active customer has orders")
+    return matching
+
+### top_words
+yes: none
+why: counting already uses collections.Counter.
+
+def top_words(text, limit, stop_words):
+    """The `limit` most common words of `text`, ignoring punctuation and stop words."""
+    if not text or limit <= 0:
+        return []
+    words = (w.strip(".,;:!?").lower() for w in text.split())
+    counts = Counter(w for w in words if w and w not in stop_words)
+    top = counts.most_common(limit)
+    return top
+
+### alert_body
+yes: none
+why: the JSON body is built as a dict and serialised with json.dumps.
+
+def alert_body(channel, message, severity):
+    payload = {
+        "channel": channel,
+        "text": f"[{severity.upper()}] {message}",
+        "mrkdwn": True,
+    }
+    body = json.dumps(payload)
+    return body.encode("utf-8")
+
+### order_total
+yes: none
+why: the record is a dataclass; the function only computes from its typed fields.
+
+def order_total(order: Order) -> Decimal:
+    subtotal = sum((line.quantity * line.unit_price for line in order.lines), Decimal(0))
+    discount = subtotal * order.discount_rate
+    shipping = Decimal(0) if subtotal > FREE_SHIPPING else order.shipping_fee
+    total = subtotal - discount + shipping
+    if total < 0:
+        raise ValueError(f"order {order.id} has a negative total")
+    return total.quantize(Decimal("0.01"))
+
+### image_files
+yes: simpler(builtin)
+why: membership in a short fixed tuple of literals inside a loop is fine; a set would not make it simpler; also: the loop is one comprehension over sorted(folder.iterdir()).
+
+def image_files(folder):
+    found = []
+    for path in sorted(folder.iterdir()):
+        if not path.is_file():
+            continue
+        if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".gif"):
+            found.append(path)
+    return found
+
+### cart_total
+yes: none
+why: prices are already a dict keyed by sku, so each lookup is direct.
+
+def cart_total(cart, prices):
+    total = Decimal(0)
+    missing = []
+    for sku, quantity in cart.items():
+        if sku not in prices:
+            missing.append(sku)
+            continue
+        total += prices[sku] * quantity
+    if missing:
+        raise KeyError(", ".join(sorted(missing)))
+    return total
+
+### ensure_known_region
+yes: none
+why: one membership test on a list, outside any loop; converting to a set would not help.
+
+def ensure_known_region(region, config):
+    """Return `region` if the config lists it, else raise ValueError."""
+    known = [r.strip() for r in config["regions"].split(",")]
+    if region not in known:
+        raise ValueError(
+            f"unknown region {region!r}; expected one of {', '.join(known)}"
+        )
+    return region
+
+### describe_failure
+yes: none
+why: an f-string for a human-readable message is the right tool; this is not structured data.
+
+def describe_failure(job, error, attempt, max_attempts):
+    """One line for the operator: what failed and whether it will be retried."""
+    remaining = max_attempts - attempt
+    status = "giving up" if remaining <= 0 else f"retrying, {remaining} left"
+    message = f"job {job.name} failed on attempt {attempt}: {error}; {status}"
+    if job.owner:
+        message += f" (owner {job.owner})"
+    return message
+
+### find_users_by_name
+yes: none
+why: SQL text is constant and values go in as parameters.
+
+def find_users_by_name(cursor, name, min_age):
+    cursor.execute(
+        "SELECT id, name, age FROM users WHERE name LIKE ? AND age >= ? ORDER BY name",
+        (f"%{name}%", min_age),
+    )
+    rows = cursor.fetchall()
+    if not rows:
+        return []
+    return [User(*row) for row in rows]
+
+### prepare_monthly_report_path
+yes: none
+why: paths are joined with pathlib; the name and docstring say it creates the folder.
+
+def prepare_monthly_report_path(root: Path, year: int, month: int, name: str) -> Path:
+    """Create the month's folder under `root` and return a new report path in it."""
+    folder = root / str(year) / f"{month:02d}"
+    folder.mkdir(parents=True, exist_ok=True)
+    filename = name.replace(" ", "_") + ".csv"
+    target = folder / filename
+    if target.exists():
+        raise FileExistsError(target)
+    return target
+
+### rows_from_columns
+yes: none
+why: receives parallel columns from an external API and turns them into one list of records, which is the fix.
+
+def rows_from_columns(response):
+    columns = response["columns"]
+    names, values, units = columns["name"], columns["value"], columns["unit"]
+    if not (len(names) == len(values) == len(units)):
+        raise ValueError("columns differ in length")
+    return [
+        Measurement(name=name, value=float(value), unit=unit)
+        for name, value, unit in zip(names, values, units)
+    ]
+
+### first_unique_visitors
+yes: none
+why: keeps a list for order and a set for membership, the recommended pairing, and stops at the limit.
+
+def first_unique_visitors(events, limit):
+    seen = set()
+    visitors = []
+    for event in events:
+        if event.user_id in seen:
+            continue
+        seen.add(event.user_id)
+        visitors.append(event.user_id)
+        if len(visitors) == limit:
+            break
+    return visitors
+
+### files_by_extension
+yes: none
+why: grouping already uses defaultdict(list).
+
+def files_by_extension(paths):
+    groups = defaultdict(list)
+    for path in paths:
+        extension = path.suffix.lower() or "<none>"
+        groups[extension].append(path.name)
+    for names in groups.values():
+        names.sort()
+    return dict(groups)
+
+### health_response
+yes: none
+why: returns a JSON-ready dict at an HTTP boundary, the shape the framework serialises; no record is passed around.
+
+def health_response(checks):
+    failing = [check.name for check in checks if not check.ok]
+    status = 200 if not failing else 503
+    body = {
+        "status": "ok" if not failing else "degraded",
+        "failing": failing,
+        "checked": len(checks),
+    }
+    return status, body
+
+### tax_rate
+yes: none
+why: a sorted list searched with bisect is the right structure for range lookups.
+
+def tax_rate(income, brackets):
+    """`brackets` is sorted by lower limit: [(0, 0.0), (10_000, 0.1), ...]."""
+    if not brackets:
+        raise ValueError("no tax brackets")
+    index = bisect.bisect_right(brackets, income, key=lambda bracket: bracket[0]) - 1
+    if index < 0:
+        return 0.0
+    _, rate = brackets[index]
+    return rate
+
+### write_contacts_csv
+yes: none
+why: writes CSV with csv.writer, which quotes fields; the file is opened at the path it was given.
+
+def write_contacts_csv(path, contacts):
+    """Write `contacts` to `path` as CSV and return how many were written."""
+    rows = [[contact.name, contact.email, contact.company] for contact in contacts]
+    with open(path, "w", newline="", encoding="utf-8") as out:
+        writer = csv.writer(out)
+        writer.writerow(["name", "email", "company"])
+        writer.writerows(rows)
+    return len(rows)
+
+### mark_done_by_id
+yes: none
+why: tasks are indexed by id in a dict once, then looked up directly.
+
+def mark_done_by_id(tasks, done_ids):
+    """Mark the tasks whose ids are in `done_ids` as done; return how many changed."""
+    by_id = {task.id: task for task in tasks}
+    changed = 0
+    for done_id in done_ids:
+        task = by_id.get(done_id)
+        if task is not None and not task.done:
+            task.done = True
+            changed += 1
+    return changed
+
+### invalid_statuses
+yes: none
+why: checks each status against a module-level frozenset constant, which is already the right structure.
+
+def invalid_statuses(records):
+    """Ids of records whose status is not one the workflow knows, sorted."""
+    return sorted(
+        record.id
+        for record in records
+        if record.status is not None
+        and record.status.strip().lower() not in KNOWN_STATUSES
+    )
