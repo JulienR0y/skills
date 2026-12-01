@@ -18,8 +18,9 @@ For each question, over every labelled function:
 A question that yields to others (see jev_questions.py) is measured only on functions where those stay quiet,
 since that is the only place the hook reports it.
 
-Thresholds are chosen on every fixture file except HOLDOUT, whose labels were written before any Jev answer for
-them was seen. The held-out functions then check the choice: a block threshold stays only when at least
+Thresholds are chosen on every fixture file except the HOLDOUTS, whose labels were written before any Jev answer
+for them was seen. The held-out functions then check the choice, each question only on the held-out files written
+under its current meaning: a block threshold stays only when at least
 HOLDOUT_MIN_HITS held-out functions reach it and at least BLOCK_PRECISION of them are right; a note threshold
 goes when at least HOLDOUT_MIN_HITS reach it and fewer than NOTE_PRECISION are right.
 MIN_HITS is 15: with 15 hits all right, the 95% Wilson lower bound on precision is about 0.80 (0.796), while 5
@@ -53,7 +54,10 @@ MIN_BLOCK = 0.7
 BLOCK_PRECISION = 0.9
 NOTE_PRECISION = 0.8
 MIN_HITS = 15
-HOLDOUT = "holdout.txt"
+# Held-out files, each with the questions whose labels in it are not used: they were written under an earlier
+# meaning of the question, or before it existed. Held-out labels are never rewritten, so a question whose meaning
+# changes is confirmed on a newer held-out file, written blind under its new meaning.
+HOLDOUTS = {"holdout.txt": frozenset()}
 HOLDOUT_MIN_HITS = 5
 MAX_CALLS = 2000
 YES = re.compile(r"(\w+)(?:\((\w+)\))?")
@@ -245,11 +249,17 @@ def choose_gates(items: list[dict], answers: list[dict]) -> tuple[dict, dict, di
     return evidence, gates, measured
 
 
+def labelled_for(item: dict, question: str) -> bool:
+    """Whether the item's label for `question` counts: false for a held-out file written before its current meaning."""
+    return question not in HOLDOUTS.get(item.get("file"), frozenset())
+
+
 def confirm(items: list[dict], answers: list[dict], gates: dict[str, dict]) -> dict[str, dict]:
     """The gates checked on held-out functions: a block must be confirmed, a note must not be refuted."""
     report = {}
     for q, gate in gates.items():
-        rows = [(a[q], i["labels"][q]) for i, a in zip(items, answers) if q in a and not yields_here(a, q, gates)]
+        rows = [(a[q], i["labels"][q]) for i, a in zip(items, answers)
+                if q in a and labelled_for(i, q) and not yields_here(a, q, gates)]
         table = precision_table(rows)
         seen = {level: table[str(gate[level])] for level in ("note", "block") if gate[level] is not None}
         confirmed = "block" in seen and seen["block"]["hits"] >= HOLDOUT_MIN_HITS \
@@ -286,8 +296,8 @@ def run(extra: list[str]) -> int:
     if not any(answers):
         print("Jev answered none of the functions; calibration file left unchanged.", file=sys.stderr)
         return 1
-    dev = [(i, a) for i, a in zip(items, answers) if i["file"] != HOLDOUT]
-    held = [(i, a) for i, a in zip(items, answers) if i["file"] == HOLDOUT]
+    dev = [(i, a) for i, a in zip(items, answers) if i["file"] not in HOLDOUTS]
+    held = [(i, a) for i, a in zip(items, answers) if i["file"] in HOLDOUTS]
     evidence, chosen, measured = choose_gates([i for i, _ in dev], [a for _, a in dev])
     holdout = confirm([i for i, _ in held], [a for _, a in held], chosen)
     gates = {q: checked["gate"] for q, checked in holdout.items()}

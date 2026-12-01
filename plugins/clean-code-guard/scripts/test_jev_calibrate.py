@@ -12,10 +12,11 @@ def test_fixtures_are_well_formed_and_balanced() -> None:
     items = jev_calibrate.read_fixtures()
     assert jev_calibrate.fixture_problems(items) == []
     for held_out in (False, True):
-        part = [i for i in items if (i["file"] == jev_calibrate.HOLDOUT) == held_out]
-        least = 9 if held_out else 30
         for question in QUESTIONS:
+            part = [i for i in items if (i["file"] in jev_calibrate.HOLDOUTS) == held_out
+                    and jev_calibrate.labelled_for(i, question)]
             yes = sum(i["labels"][question] for i in part)
+            least = 9 if held_out else 30
             assert yes >= least and len(part) - yes >= yes, (question, held_out, yes, len(part))
     assert all(i["why"].strip() for i in items)
 
@@ -42,6 +43,12 @@ def test_held_out_functions_confirm_or_demote_a_gate() -> None:
     assert demoted == {"note": 0.5, "block": None}  # 7 of 8 right: below the block bar, above the note bar
     too_few = jev_calibrate.confirm(*zip(*right[:3]), gates)["ocp"]["gate"]
     assert too_few["block"] is None  # three hits cannot confirm a block
+    stale = {**item({}), "file": "holdout.txt"}
+    jev_calibrate.HOLDOUTS["holdout.txt"] |= {"ocp"}
+    try:  # a label written under an earlier meaning of the question neither confirms nor refutes
+        assert jev_calibrate.confirm(*zip(*(right + [(stale, {"ocp": 0.9})])), gates)["ocp"]["gate"] == confirmed
+    finally:
+        jev_calibrate.HOLDOUTS["holdout.txt"] -= {"ocp"}
 
 
 def test_a_question_is_measured_only_where_it_would_be_reported() -> None:
