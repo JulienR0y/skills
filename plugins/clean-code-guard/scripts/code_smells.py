@@ -86,7 +86,10 @@ class LineFinding:
 def line_findings(tree: ast.Module | None, is_test: bool) -> list[LineFinding]:
     if tree is None:
         return []
-    return [LineFinding(kind, line, *LINE_SMELLS[kind]) for kind, lines in line_smells(tree, is_test).items() for line in lines]
+    found: list[LineFinding] = []
+    for kind, lines in line_smells(tree, is_test).items():
+        found += [LineFinding(kind, line, *LINE_SMELLS[kind]) for line in lines]
+    return found
 
 
 IDIOM_DETECTORS = idiom_rules.DETECTORS + clever_rules.DETECTORS

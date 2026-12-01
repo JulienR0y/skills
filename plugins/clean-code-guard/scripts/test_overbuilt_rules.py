@@ -55,10 +55,11 @@ def test_a_function_that_only_forwards() -> None:
     assert kinds(None, "async def send(to, body):\n    return await deliver(body=body, to=to)\n") == ["forwarder"]
     quiet = ["def send(to, body):\n    return deliver(to, body, retries=3)\n",      # adds an argument
              "def send(to, body):\n    return deliver(to.strip(), body)\n",          # changes one
+             "def send(message):\n    return deliver(message.body)\n",               # passes a part of one
              "def send(to, body=''):\n    return deliver(to, body)\n",                # sets a default
              "def current():\n    return _request.get()\n",                         # an accessor
              "def home(name):\n    return Path(name).expanduser(name)\n",            # computes its callee
              "async def send(to):\n    return deliver(to)\n",                         # adapts a plain function
              "@app.post('/send')\ndef send(to, body):\n    return deliver(to, body)\n",  # a route is a boundary
              "class Mailer:\n    def send(self, to):\n        return self.smtp.send(to)\n"]  # methods are not judged
-    assert [kinds(None, q) for q in quiet] == [[]] * 8
+    assert [kinds(None, q) for q in quiet] == [[]] * 9

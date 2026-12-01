@@ -6,7 +6,7 @@ say what to write instead. code_smells.py reports the instances that a change ad
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 from smell_rules import FUNC
@@ -59,8 +59,15 @@ def is_name(node: ast.AST | None, name: str) -> bool:
     return isinstance(node, ast.Name) and node.id == name
 
 
+def walk_all(nodes: Iterable[ast.AST | None]) -> Iterator[ast.AST]:
+    """Every node below each of `nodes`, the nodes included; None stands for no node."""
+    for node in nodes:
+        if node is not None:
+            yield from ast.walk(node)
+
+
 def names_in(*nodes: ast.AST | None) -> set[str]:
-    return {n.id for node in nodes if node is not None for n in ast.walk(node) if isinstance(n, ast.Name)}
+    return {n.id for n in walk_all(nodes) if isinstance(n, ast.Name)}
 
 
 def const_bool(node: ast.AST | None) -> bool | None:
@@ -111,7 +118,10 @@ def produced_values(node: ast.AST) -> list[ast.AST]:
 
 
 def comprehension_parts(node: ast.AST) -> tuple[list[ast.AST], list[ast.AST]]:
-    return [g.iter for g in node.generators], produced_values(node) + [i for g in node.generators for i in g.ifs]
+    each_pass = produced_values(node)
+    for generator in node.generators:
+        each_pass += generator.ifs
+    return [g.iter for g in node.generators], each_pass
 
 
 LOOP_PARTS = {**dict.fromkeys((ast.For, ast.AsyncFor, ast.While), statement_loop_parts),
@@ -147,7 +157,7 @@ def range_len_sequence(node: ast.AST) -> ast.expr | None:
 
 def indexed_sequences(index: str, scope: list[ast.AST]) -> list[str] | None:
     """The sequences read as `seq[index]`, when reading them is the only use of `index`."""
-    nodes = [n for part in scope for n in ast.walk(part)]
+    nodes = list(walk_all(scope))
     reads = [n.value for n in nodes if isinstance(n, ast.Subscript) and isinstance(n.ctx, ast.Load) and is_name(n.slice, index)]
     uses = [n for n in nodes if is_name(n, index)]
     return list(dict.fromkeys(ast.unparse(r) for r in reads)) if uses and len(uses) == len(reads) else None
@@ -329,8 +339,10 @@ def local_lists(fn: ast.AST) -> set[str]:
 def searched_lists(loop: ast.AST, lists: set[str]) -> Iterator[tuple[ast.Compare, str]]:
     """`x in some_list` tests that run on every pass of `loop`, for lists built before the loop."""
     iters, scope = loop_scope(loop)
-    nodes = [n for part in scope for n in ast.walk(part)]
-    rebuilt = {t.id for n in nodes for t in assigned_names(n)} | names_in(*iters)
+    nodes = list(walk_all(scope))
+    rebuilt = names_in(*iters)
+    for node in nodes:
+        rebuilt |= {t.id for t in assigned_names(node)}
     for test in (n for n in nodes if isinstance(n, ast.Compare)):
         searched = [r.id for op, r in zip(test.ops, test.comparators)
                     if isinstance(op, MEMBERSHIP) and isinstance(r, ast.Name) and r.id in lists - rebuilt]
@@ -338,11 +350,20 @@ def searched_lists(loop: ast.AST, lists: set[str]) -> Iterator[tuple[ast.Compare
             yield test, searched[0]
 
 
+def lookups_in(fn: ast.AST) -> Iterator[tuple[ast.Compare, str]]:
+    """Every list `fn` builds and then searches inside one of its loops."""
+    lists = local_lists(fn)
+    if not lists:
+        return
+    for loop in ast.walk(fn):
+        if loop_scope(loop):
+            yield from searched_lists(loop, lists)
+
+
 def list_lookups(tree: ast.AST) -> Iterator[Idiom]:
     reported: set[int] = set()
     for fn in (n for n in ast.walk(tree) if isinstance(n, FUNC)):
-        lists = local_lists(fn)
-        for test, name in (found for loop in ast.walk(fn) if lists and loop_scope(loop) for found in searched_lists(loop, lists)):
+        for test, name in lookups_in(fn):
             if id(test) not in reported:
                 reported.add(id(test))
                 yield Idiom("list_lookup", test.lineno, list_lookup_text(test, name))
@@ -450,12 +471,16 @@ def assigned_names(node: ast.AST) -> list[ast.Name]:
 def unused_values(tree: ast.AST) -> Iterator[Idiom]:
     for fn in (n for n in ast.walk(tree) if isinstance(n, FUNC)):
         reads = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Store)}
-        shared = {name for n in ast.walk(fn) if isinstance(n, (ast.Global, ast.Nonlocal)) for name in n.names}
+        shared = set()
+        for n in ast.walk(fn):
+            if isinstance(n, (ast.Global, ast.Nonlocal)):
+                shared.update(n.names)
         if reads & SCOPE_CALLS:
             continue
         first: dict[str, int] = {}
-        for target in (t for node in own_nodes(fn) for t in assigned_names(node)):
-            first[target.id] = min(first.get(target.id, target.lineno), target.lineno)
+        for node in own_nodes(fn):
+            for target in assigned_names(node):
+                first[target.id] = min(first.get(target.id, target.lineno), target.lineno)
         for name, line in sorted(first.items(), key=lambda kv: kv[1]):
             if name not in reads and name not in shared and not name.startswith("_"):
                 yield Idiom("unused", line, f"`{name}` is assigned but never read. Delete the assignment (keep the "
@@ -468,4 +493,7 @@ DETECTORS = (range_len_loops, loop_builds, loop_searches, bool_returns, list_loo
 
 def idioms(tree: ast.AST, detectors: tuple = DETECTORS) -> list[Idiom]:
     """Every instance of every pattern in `tree`."""
-    return [found for detect in detectors for found in detect(tree)]
+    found: list[Idiom] = []
+    for detect in detectors:
+        found += detect(tree)
+    return found
