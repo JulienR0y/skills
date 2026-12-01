@@ -3,18 +3,21 @@ Calibration fixtures for the `dip` question, with look-alikes that must answer n
 Format: `### <function name>`, `yes:` (questions that are yes, or `none`), `why:`, a blank line, then the code.
 Every question not listed is a no.
 
-Label policy for this file:
-- dip: logic inside the function builds a concrete service it depends on (an HTTP, cloud, database, cache, mail
-  or queue client; a connection or session; a repository class), reads the real clock or environment in the
-  middle of its logic, or imports a module inside the function, so a caller or test cannot hand it another one.
-- Collaborators passed in, pure computation, value objects (Decimal, Path, dataclasses, exceptions), a factory
-  or composition root whose whole job is building the services, and a thin adapter whose only job is one I/O
-  step on what it was given are no.
+Label policy for this file (the rule of two, since 2026-12-01):
+- dip: the code already needs the dependency in a second form. Either the function picks between two
+  implementations of a service itself (by environment, setting, flag or test mode, or a test-only path that skips
+  the real service), or it compares, adds or waits on the current time, or branches on a random draw, inside its
+  own logic, so its result changes from run to run.
+- One concrete client, connection, file or service with no second implementation in view is no, even when a
+  parameter would be more flexible: injecting it would be an abstraction for a single case. So are collaborators
+  passed in, pure computation, value objects, a factory or main() whose job is building the services, a function
+  whose job is the I/O call itself, and a clock or random id that only stamps a record.
+- Before 2026-12-01 any hard-coded client counted; the fixtures relabelled then say "rule of two" in `why:`.
 Code here is written for calibration only and is never run.
 
 ### publish_report
-yes: dip
-why: creates its own S3 client inside the business logic.
+yes: none
+why: rule of two: it builds the one S3 client it uses; no second implementation or test-only path is in view.
 
 def publish_report(report, bucket):
     """Upload a finished report and return its URL."""
@@ -27,8 +30,8 @@ def publish_report(report, bucket):
     return url
 
 ### latest_rates
-yes: dip
-why: opens its own HTTP session for every call instead of receiving a client.
+yes: none
+why: rule of two: it opens the one HTTP session it uses, and that call is its job; no second implementation is in view.
 
 def latest_rates(base_currency):
     """Exchange rates for a base currency."""
@@ -40,8 +43,8 @@ def latest_rates(base_currency):
     return {code: Decimal(str(value)) for code, value in rates.items()}
 
 ### count_open_orders
-yes: dip
-why: connects to a hard-coded database file inside the query function.
+yes: none
+why: rule of two: an 8-line query that opens its own SQLite file; one implementation, and the I/O is its job.
 
 def count_open_orders(customer_id):
     """How many open orders a customer has."""
@@ -55,8 +58,8 @@ def count_open_orders(customer_id):
     return row[0]
 
 ### send_password_reset
-yes: dip
-why: builds an SMTP connection inside the password-reset logic.
+yes: none
+why: rule of two: it talks to one SMTP server; no second mailer or test path is in view.
 
 def send_password_reset(user, token):
     """E-mail a password reset link."""
@@ -71,7 +74,7 @@ def send_password_reset(user, token):
 
 ### is_trial_over
 yes: dip
-why: reads the real clock in the middle of the logic, so the result depends on when the test runs.
+why: compares the real clock with the trial length inside its own rule, so the answer changes from run to run and a test must patch the clock.
 
 def is_trial_over(account):
     """Whether the account's trial period has ended."""
@@ -83,8 +86,8 @@ def is_trial_over(account):
     return elapsed > timedelta(days=account.trial_days)
 
 ### price_with_surcharge
-yes: dip
-why: reads environment variables deep inside a pricing rule.
+yes: none
+why: rule of two: deployment settings read from the environment do not change between runs, and no second implementation is in view.
 
 def price_with_surcharge(order):
     """Order total including the regional surcharge."""
@@ -97,8 +100,8 @@ def price_with_surcharge(order):
     return round(total, 2)
 
 ### deactivate_user
-yes: dip
-why: the service builds its own repository instead of receiving one.
+yes: none
+why: rule of two: it builds the one repository it uses; no second implementation is in view.
 
 def deactivate_user(user_id, reason):
     """Deactivate a user and record why."""
@@ -112,8 +115,8 @@ def deactivate_user(user_id, reason):
     return user
 
 ### cached_profile
-yes: dip
-why: creates a Redis client inside the lookup.
+yes: none
+why: rule of two: one Redis client and no second cache in view; the loader that varies is already a parameter.
 
 def cached_profile(user_id, loader):
     """A user's profile, cached for ten minutes."""
@@ -127,8 +130,8 @@ def cached_profile(user_id, loader):
     return profile
 
 ### translate
-yes: dip
-why: imports a module inside the function to build a client.
+yes: none
+why: rule of two: one translation client and no second one in view; the import inside the function is a layer-1 finding of its own.
 
 def translate(text, target_language):
     """`text` translated by the cloud service."""
@@ -141,8 +144,8 @@ def translate(text, target_language):
     return html.unescape(translated)
 
 ### schedule_thumbnail
-yes: dip
-why: creates an SQS client to enqueue a job inside domain logic.
+yes: none
+why: rule of two: one SQS client and no second queue or test path in view.
 
 def schedule_thumbnail(image):
     """Ask the worker to make thumbnails for an image."""
@@ -155,8 +158,8 @@ def schedule_thumbnail(image):
     return image.thumbnail_job
 
 ### audit
-yes: dip, srp
-why: opens a hard-coded log file inside an audit function instead of receiving a writer; also: formatting and writing the audit line and alerting the security team are separable jobs.
+yes: srp
+why: formatting and writing the audit line and alerting the security team are separable jobs; the clock only stamps the line and the log is one file, with no second implementation in view (dip relabelled under the rule of two).
 
 def audit(event, user_id, details):
     """Append an audit line."""
@@ -169,7 +172,7 @@ def audit(event, user_id, details):
 
 ### assign_experiment_group
 yes: dip
-why: draws from the global random generator inside the business rule, so tests cannot fix the outcome.
+why: branches on a random draw inside the business rule, so tests cannot fix the outcome without patching.
 
 def assign_experiment_group(user):
     """Put a user in the control or test group of the experiment."""
@@ -182,8 +185,8 @@ def assign_experiment_group(user):
     # groups are fixed once assigned
 
 ### shipping_quote
-yes: dip
-why: constructs an httpx client on every call inside the pricing service.
+yes: none
+why: rule of two: one carrier client and no second one in view.
 
 def shipping_quote(parcel):
     """Price quote from the carrier for a parcel."""
@@ -196,8 +199,8 @@ def shipping_quote(parcel):
     return Decimal(quote["amount"])
 
 ### charge_subscription
-yes: dip
-why: builds a Stripe client with a key read from the environment inside the charge logic.
+yes: none
+why: rule of two: one Stripe client; the key from the environment is configuration, not a second implementation.
 
 def charge_subscription(subscription):
     """Charge the monthly fee for a subscription."""
@@ -210,8 +213,8 @@ def charge_subscription(subscription):
     return charge.id
 
 ### recent_comments
-yes: dip
-why: connects to MongoDB inside a function that only needs to read one collection.
+yes: none
+why: rule of two: one MongoDB client and no second store in view.
 
 def recent_comments(post_id, limit):
     """The newest comments on a post."""
@@ -224,7 +227,7 @@ def recent_comments(post_id, limit):
 
 ### overdue_invoices
 yes: dip
-why: reads today's date inside the report logic instead of receiving it.
+why: compares due dates with today's date read inside the filter, so the result changes from day to day and a test must patch the date.
 
 def overdue_invoices(invoices):
     """Unpaid invoices whose due date has passed."""
@@ -236,8 +239,8 @@ def overdue_invoices(invoices):
     return overdue
 
 ### release_notes
-yes: dip, srp
-why: shells out to git inside a function that should receive the commit information; also: reading the git log and sorting commits into features and fixes are separable jobs.
+yes: srp
+why: reading the git log and sorting commits into features and fixes are separable jobs; git is its one source of commits, with no second one in view (dip relabelled under the rule of two).
 
 def release_notes(version):
     """Release notes for a version from the commit log."""
@@ -249,8 +252,8 @@ def release_notes(version):
     return {"version": version, "features": features, "fixes": fixes}
 
 ### max_upload_bytes
-yes: dip
-why: imports the settings module inside the function and reads a global configuration.
+yes: none
+why: rule of two: it reads one global setting; the import inside the function is a layer-1 finding of its own.
 
 def max_upload_bytes(user):
     """Upload limit for a user."""
@@ -263,8 +266,8 @@ def max_upload_bytes(user):
     return limit
 
 ### publish_order_placed
-yes: dip
-why: creates a Kafka producer inside an event publishing function.
+yes: none
+why: rule of two: one Kafka producer and no second transport in view.
 
 def publish_order_placed(order):
     """Tell other services that an order was placed."""
@@ -276,8 +279,8 @@ def publish_order_placed(order):
     return event
 
 ### convert_to_pdf
-yes: dip
-why: writes to a hard-coded temp folder inside the conversion logic.
+yes: none
+why: rule of two: one converter and one work folder, with no second implementation in view.
 
 def convert_to_pdf(document):
     """PDF bytes for a document."""
@@ -291,7 +294,7 @@ def convert_to_pdf(document):
 
 ### wait_for_ready
 yes: dip
-why: calls time.sleep and time.time directly inside retry logic, so tests wait for real.
+why: waits on and compares with the real clock inside its retry loop, so tests wait for real.
 
 def wait_for_ready(service, timeout_seconds):
     """Poll a service until it reports ready."""
@@ -304,8 +307,8 @@ def wait_for_ready(service, timeout_seconds):
     # used by the deploy script
 
 ### search_products
-yes: dip
-why: builds an Elasticsearch client inside the search function.
+yes: none
+why: rule of two: one Elasticsearch client and no second search backend in view.
 
 def search_products(query, size):
     """Products matching a search query."""
@@ -318,8 +321,8 @@ def search_products(query, size):
     return products
 
 ### report_crash
-yes: dip
-why: configures a concrete Sentry client inside error handling.
+yes: none
+why: rule of two: one error tracker and no second one in view.
 
 def report_crash(error, context):
     """Send an unexpected error to the error tracker."""
@@ -332,8 +335,8 @@ def report_crash(error, context):
     # called from the top-level handler
 
 ### deliver_export
-yes: dip
-why: opens an FTP connection inside the export logic.
+yes: none
+why: rule of two: one FTP server and no second destination in view.
 
 def deliver_export(rows, filename):
     """Upload a CSV export to the partner's server."""
@@ -494,8 +497,8 @@ def fetch_user(self, user_id):
     return User(id=data["id"], email=data["email"], name=data.get("name", ""))
 
 ### invite_member
-yes: dip
-why: builds a SendGrid client inside the invitation logic.
+yes: none
+why: rule of two: one SendGrid client; the random token is stored, not branched on.
 
 def invite_member(team, email, inviter):
     """Invite someone to a team by e-mail."""
@@ -509,8 +512,8 @@ def invite_member(team, email, inviter):
     return token
 
 ### revenue_by_month
-yes: dip
-why: creates a SQLAlchemy engine inside a report query.
+yes: none
+why: rule of two: one reporting database and no second one in view.
 
 def revenue_by_month(year):
     """Revenue per month for a year."""
@@ -524,7 +527,7 @@ def revenue_by_month(year):
 
 ### make_token
 yes: dip
-why: reads time.time() inside token creation, so expiry cannot be tested without waiting.
+why: adds an hour to the real clock inside its own logic, so the token changes from run to run and expiry cannot be tested without patching.
 
 def make_token(user_id, secret):
     """A signed token valid for one hour."""
@@ -537,8 +540,8 @@ def make_token(user_id, secret):
     return token
 
 ### alert_on_failures
-yes: dip
-why: builds a Slack client with a hard-coded token variable inside the alerting rule.
+yes: none
+why: rule of two: one Slack client and no second channel or test path in view.
 
 def alert_on_failures(job, failures):
     """Post to the on-call channel when a job keeps failing."""
@@ -551,8 +554,8 @@ def alert_on_failures(job, failures):
     return True
 
 ### country_of
-yes: dip
-why: opens a GeoIP database file inside the request logic.
+yes: none
+why: rule of two: one GeoIP database and no second lookup in view.
 
 def country_of(ip_address):
     """ISO country code of an IP address, or None."""
@@ -566,8 +569,8 @@ def country_of(ip_address):
     return response.country.iso_code
 
 ### new_order
-yes: dip
-why: generates ids and timestamps from global sources inside the entity factory used by business code.
+yes: none
+why: rule of two: it only stamps the new order with an id and the creation time; nothing branches on them.
 
 def new_order(customer_id, lines):
     """A new order for a customer."""
@@ -577,3 +580,464 @@ def new_order(customer_id, lines):
     created = datetime.now(timezone.utc)
     total = sum(line.price * line.quantity for line in lines)
     return Order(id=order_id, customer_id=customer_id, lines=list(lines), total=total, created=created)
+
+### upload_invoice
+yes: dip
+why: picks a fake store under test and S3 otherwise inside the upload logic: two implementations are already in view.
+
+def upload_invoice(invoice):
+    """Store an invoice PDF and remember where it went."""
+    if os.environ.get("APP_ENV") == "test":
+        store = InMemoryStore()
+    else:
+        store = S3Store(INVOICE_BUCKET)
+    key = f"invoices/{invoice.number}.pdf"
+    store.put(key, invoice.render_pdf())
+    invoice.storage_key = key
+    return key
+
+### send_digest
+yes: dip
+why: a dry-run flag swaps the real mailer for a printing one inside the digest logic: two mailers in view.
+
+def send_digest(users, dry_run):
+    """E-mail each user their weekly digest."""
+    mailer = PrintMailer() if dry_run else SmtpMailer(SMTP_HOST, SMTP_PORT)
+    sent = 0
+    for user in users:
+        if not user.digest_enabled:
+            continue
+        mailer.send(user.email, "Your week", render_digest(user))
+        sent += 1
+    return sent
+
+### charge_for_order
+yes: dip
+why: chooses a fake payment client in debug mode and Stripe otherwise inside the charge logic.
+
+def charge_for_order(order):
+    """Charge the customer for an order."""
+    if settings.DEBUG:
+        payments = FakePaymentClient()
+    else:
+        payments = StripeClient(settings.STRIPE_KEY)
+    amount = int(order.total * 100)
+    charge = payments.charge(order.customer_id, amount, currency="eur")
+    order.charge_id = charge.id
+    return charge.id
+
+### geocode
+yes: dip
+why: detects a test run and returns stub coordinates instead of calling the real geocoder.
+
+def geocode(address):
+    """Latitude and longitude of a postal address."""
+    if "pytest" in sys.modules:
+        return (0.0, 0.0)
+    client = GoogleGeocoder(GEOCODER_KEY)
+    result = client.lookup(address.one_line())
+    if result is None:
+        raise LookupError(address.one_line())
+    return (result.lat, result.lon)
+
+### fetch_catalogue
+yes: dip
+why: an offline switch reads a fixture file instead of the catalogue API: a second source is built into the function.
+
+def fetch_catalogue(offline):
+    """Products from the supplier's catalogue."""
+    if offline:
+        with open(CATALOGUE_FIXTURE, encoding="utf-8") as handle:
+            data = json.load(handle)
+    else:
+        response = requests.get(CATALOGUE_URL, timeout=10)
+        response.raise_for_status()
+        data = response.json()
+    return [Product(**item) for item in data["products"]]
+
+### store_upload
+yes: dip
+why: picks local disk or S3 from an environment variable inside the upload handler.
+
+def store_upload(upload):
+    """Save an uploaded file and return its public URL."""
+    if os.environ.get("STORAGE") == "local":
+        storage = LocalDiskStorage(UPLOAD_DIR)
+    else:
+        storage = S3Storage(UPLOAD_BUCKET)
+    name = f"{upload.owner_id}/{upload.filename}"
+    storage.save(name, upload.content)
+    upload.url = storage.url(name)
+    return upload.url
+
+### page_on_call
+yes: dip
+why: outside production it prints instead of paging: a test-only path skips the real service.
+
+def page_on_call(incident):
+    """Page the on-call engineer about an incident."""
+    message = f"{incident.service}: {incident.summary}"
+    if os.environ.get("ENV") != "prod":
+        print(f"[page skipped] {message}")
+        return None
+    client = PagerDutyClient(PAGERDUTY_KEY)
+    page = client.trigger(message, severity=incident.severity)
+    incident.page_id = page.id
+    return page.id
+
+### cached_price
+yes: dip, misleading
+why: falls back from Redis to an in-process dict cache when Redis is down: two cache implementations chosen inside; also the docstring promises a five-minute cache, but the value is set without an expiry (misleading, corrected after review).
+
+def cached_price(sku, load_price):
+    """A product's price, cached for five minutes."""
+    try:
+        cache = redis.Redis(host=CACHE_HOST)
+        cache.ping()
+    except redis.ConnectionError:
+        cache = LOCAL_CACHE
+    hit = cache.get(f"price:{sku}")
+    if hit is not None:
+        return Decimal(hit)
+    price = load_price(sku)
+    cache.set(f"price:{sku}", str(price))
+    return price
+
+### flag_enabled
+yes: dip
+why: returns built-in defaults under test and asks LaunchDarkly otherwise: a test-only path inside the lookup.
+
+def flag_enabled(flag, user):
+    """Whether a feature flag is on for a user."""
+    if settings.TESTING:
+        return DEFAULT_FLAGS.get(flag, False)
+    client = LaunchDarklyClient(settings.LD_SDK_KEY)
+    context = {"key": user.id, "plan": user.plan}
+    enabled = client.variation(flag, context, False)
+    client.close()
+    return enabled
+
+### save_report
+yes: dip
+why: a setting chooses between a GCS and an S3 client inside the save logic.
+
+def save_report(report):
+    """Save a finished report to cloud storage."""
+    body = report.to_csv().encode("utf-8")
+    if settings.USE_GCS:
+        client = GcsClient(settings.GCS_PROJECT)
+        client.upload(settings.REPORT_BUCKET, report.filename, body)
+    else:
+        client = S3Client(settings.AWS_REGION)
+        client.put(settings.REPORT_BUCKET, report.filename, body)
+    report.saved = True
+    return report.filename
+
+### send_sms
+yes: dip
+why: a setting picks a console backend or Twilio inside the sending logic: two implementations in view.
+
+def send_sms(phone, text):
+    """Send a text message and return its id."""
+    if settings.SMS_BACKEND == "console":
+        print(f"SMS to {phone}: {text}")
+        return "console"
+    client = TwilioClient(settings.TWILIO_SID, settings.TWILIO_TOKEN)
+    message = client.messages.create(to=phone, from_=settings.SMS_SENDER, body=text[:160])
+    if message.status == "failed":
+        raise RuntimeError(f"SMS to {phone} failed")
+    return message.sid
+
+### run_report_query
+yes: dip
+why: connects to an in-memory SQLite database on CI and to Postgres otherwise, inside the query function.
+
+def run_report_query(sql, params):
+    """Rows of a reporting query."""
+    if os.environ.get("CI"):
+        connection = sqlite3.connect(":memory:")
+    else:
+        connection = psycopg.connect(REPORTING_DSN)
+    try:
+        rows = connection.execute(sql, params).fetchall()
+    finally:
+        connection.close()
+    return rows
+
+### publish_domain_event
+yes: dip
+why: when events are disabled it appends to a module list tests read; otherwise it builds a Kafka producer.
+
+def publish_domain_event(event):
+    """Publish a domain event to the other services."""
+    payload = json.dumps(event.to_dict()).encode("utf-8")
+    if settings.EVENTS_DISABLED:
+        RECORDED_EVENTS.append(payload)
+        return None
+    producer = KafkaProducer(bootstrap_servers=settings.KAFKA_SERVERS)
+    producer.send(event.topic, payload).get(timeout=10)
+    producer.close()
+    return event.id
+
+### is_open_now
+yes: dip
+why: compares the real time of day with the opening hours inside the rule, so the answer changes through the day.
+
+def is_open_now(shop):
+    """Whether the shop is open at this moment."""
+    now = datetime.now(shop.timezone)
+    hours = shop.opening_hours.get(now.weekday())
+    if hours is None:
+        return False
+    opens, closes = hours
+    return opens <= now.time() < closes
+
+### daypart_greeting
+yes: dip
+why: picks the greeting from the real hour of the day, so a test cannot pin the result without patching the clock.
+
+def daypart_greeting(user):
+    """A greeting that fits the time of day."""
+    hour = datetime.now().hour
+    if hour < 12:
+        part = "morning"
+    elif hour < 18:
+        part = "afternoon"
+    else:
+        part = "evening"
+    return f"Good {part}, {user.first_name}"
+
+### should_remind
+yes: dip
+why: compares the due date with today's date read inside the rule.
+
+def should_remind(task):
+    """Whether to send a reminder for a task today."""
+    if task.done or task.reminder_sent:
+        return False
+    days_left = (task.due - date.today()).days
+    if days_left < 0:
+        return True
+    return days_left <= task.remind_days_before
+
+### pick_winner
+yes: dip
+why: draws the winner from the global random generator inside the rule, so tests cannot fix it without patching.
+
+def pick_winner(entries):
+    """The winning entry of a prize draw."""
+    valid = [entry for entry in entries if entry.confirmed]
+    if not valid:
+        raise ValueError("no confirmed entries")
+    winner = random.choice(valid)
+    winner.won = True
+    return winner
+
+### backoff_delay
+yes: dip
+why: adds random jitter inside the delay calculation, so the result changes from run to run.
+
+def backoff_delay(attempt):
+    """Seconds to wait before the next retry."""
+    if attempt < 1:
+        raise ValueError("attempts start at 1")
+    base = min(BASE_DELAY * 2 ** (attempt - 1), MAX_DELAY)
+    jitter = random.uniform(0, base / 2)
+    delay = base + jitter
+    return round(delay, 3)
+
+### session_expired
+yes: dip
+why: compares the session's last activity with the real clock inside the check.
+
+def session_expired(session):
+    """Whether a session has been idle too long."""
+    if session.remember_me:
+        limit = REMEMBERED_IDLE_SECONDS
+    else:
+        limit = IDLE_SECONDS
+    idle = time.time() - session.last_seen
+    return idle > limit
+
+### allow_request
+yes: dip
+why: counts requests in a window measured with the real monotonic clock inside the limiter.
+
+def allow_request(user_id, history):
+    """Whether a user may make another request this minute."""
+    now = time.monotonic()
+    recent = [t for t in history.get(user_id, []) if now - t < 60]
+    if len(recent) >= REQUESTS_PER_MINUTE:
+        history[user_id] = recent
+        return False
+    history[user_id] = recent + [now]
+    return True
+
+### call_with_deadline
+yes: dip
+why: sleeps and checks the real clock inside its retry loop, so tests wait for real.
+
+def call_with_deadline(operation, seconds):
+    """Retry an operation until it succeeds or the deadline passes."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            return operation()
+        except TemporaryError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.5)
+
+### quiz_questions
+yes: dip, simpler(stdlib)
+why: shuffles with the global random generator inside the selection, so the quiz differs on every run; also copying, shuffling and slicing is random.sample(bank, count) (simpler, corrected after review).
+
+def quiz_questions(bank, count):
+    """`count` questions for a new quiz, in random order."""
+    if count > len(bank):
+        raise ValueError("not enough questions")
+    chosen = list(bank)
+    random.shuffle(chosen)
+    picked = chosen[:count]
+    for number, question in enumerate(picked, 1):
+        question.number = number
+    return picked
+
+### age_in_years
+yes: dip
+why: computes an age from today's date read inside the function, so the result changes over time.
+
+def age_in_years(person):
+    """A person's age in whole years."""
+    today = date.today()
+    born = person.birth_date
+    age = today.year - born.year
+    if (today.month, today.day) < (born.month, born.day):
+        age -= 1
+    return age
+
+### sample_for_audit
+yes: dip
+why: a random draw decides which orders are audited, inside the selection.
+
+def sample_for_audit(orders):
+    """Orders picked for a manual audit: every large one, and 5% of the rest."""
+    picked = []
+    for order in orders:
+        if order.total > AUDIT_THRESHOLD:
+            picked.append(order)
+        elif random.random() < 0.05:
+            picked.append(order)
+    return picked
+
+### starts_in
+yes: dip
+why: subtracts the real current time inside the label logic, so the text changes from run to run.
+
+def starts_in(event):
+    """Text such as 'in 3 days' for an upcoming event."""
+    left = event.starts_at - datetime.now(timezone.utc)
+    if left.total_seconds() < 0:
+        return "started"
+    if left.days >= 1:
+        return f"in {left.days} days"
+    hours = int(left.total_seconds() // 3600)
+    return f"in {hours} hours"
+
+### in_maintenance_window
+yes: dip
+why: tests the real UTC weekday and hour inside the rule.
+
+def in_maintenance_window(service):
+    """Whether deploys to `service` must wait for the maintenance window."""
+    if not service.critical:
+        return False
+    now = datetime.now(timezone.utc)
+    is_sunday = now.weekday() == 6
+    early = now.hour < 4
+    return not (is_sunday and early)
+
+### greeting_at
+yes: none
+why: the time arrives as a parameter, so the rule is pure.
+
+def greeting_at(user, now):
+    """A greeting that fits the time of day at `now`."""
+    hour = now.hour
+    if hour < 12:
+        part = "morning"
+    elif hour < 18:
+        part = "afternoon"
+    else:
+        part = "evening"
+    return f"Good {part}, {user.first_name}"
+
+### pick_winner_with
+yes: none
+why: the random generator is a parameter, so a test can seed it.
+
+def pick_winner_with(entries, rng):
+    """The winning entry of a prize draw."""
+    valid = [entry for entry in entries if entry.confirmed]
+    if not valid:
+        raise ValueError("no confirmed entries")
+    winner = rng.choice(valid)
+    winner.won = True
+    return winner
+
+### open_session
+yes: none
+why: the clock and the random id only stamp the new record; nothing branches on them.
+
+def open_session(user):
+    """A new session for a signed-in user."""
+    session = Session(
+        id=secrets.token_urlsafe(32),
+        user_id=user.id,
+        created_at=datetime.now(timezone.utc),
+    )
+    user.sessions.append(session)
+    return session
+
+### build_storage
+yes: none
+why: choosing the storage from settings is this factory's whole job; callers receive the result.
+
+def build_storage(settings):
+    """The upload storage the settings ask for."""
+    # the one place that knows which storage the app uses
+    if settings.storage == "local":
+        return LocalDiskStorage(settings.upload_dir)
+    if not settings.upload_bucket:
+        raise ValueError("S3 storage needs an upload bucket")
+    return S3Storage(settings.upload_bucket)
+
+### send_digest_with
+yes: none
+why: the mailer arrives as a parameter; the dry-run choice belongs to the caller.
+
+def send_digest_with(mailer, users):
+    """E-mail each user their weekly digest."""
+    sent = 0
+    for user in users:
+        if not user.digest_enabled:
+            continue
+        mailer.send(user.email, "Your week", render_digest(user))
+        sent += 1
+    return sent
+
+### order_rows
+yes: none
+why: opens the one database file it was given and reads it; the I/O is its job and no second store is in view.
+
+def order_rows(db_path, customer_id):
+    """Every order of a customer, newest first."""
+    connection = sqlite3.connect(db_path)
+    try:
+        rows = connection.execute(
+            "SELECT id, total, placed_at FROM orders WHERE customer_id = ? ORDER BY placed_at DESC",
+            (customer_id,),
+        ).fetchall()
+    finally:
+        connection.close()
+    return [Order(*row) for row in rows]

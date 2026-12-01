@@ -65,15 +65,16 @@ on the same 2,513 files, the 13 unvaried defaults found were all options nobody 
 was real, but no kind reached the 15 hits a block needs.
 
 Layer 2 runs when you have a TypeSafe API key. It sends each new or changed function to TypeSafe's Jev model and
-asks seven yes/no questions about what a syntax tree cannot judge:
+asks eight yes/no questions about what a syntax tree cannot judge:
 
 | Question | Yes means |
 |---|---|
 | `srp` | the function does more than one job |
-| `ocp` | it picks its behaviour case by case on a kind or type tag |
-| `dip` | it creates the services it depends on instead of receiving them |
+| `ocp` | it picks its behaviour by comparing one kind or type tag against three or more cases; one or two cases are not enough |
+| `dip` | it hard-codes a dependency the code already needs in a second form: it picks between two implementations itself (a fake under test, a dry-run switch) or decides on the clock or a random draw. One concrete client with no second implementation in view is a no. |
+| `overbuilt` | it builds machinery that serves one case: a handler table, registry or factory with one entry, a class or closure built for one call, a loop over one step, options for values that never vary, a function that only forwards |
 | `misleading` | its name or docstring says something its body does not do |
-| `structure` | its data sits in a structure that does not fit how it is used: a list searched in a loop, parallel lists, JSON, SQL or paths built from strings, a dict used as a record |
+| `structure` | data it reuses or that crosses its boundary sits in a structure that does not fit: a list searched in a loop, parallel lists, JSON, SQL or paths built from strings and returned or run, a dict or tuple passed in or returned as a record. A local one-off is a no. |
 | `simpler` | it takes a longer path than Python needs: a hand-written builtin, comprehension or library function (counting by hand instead of `Counter`), extra steps, a layer that only forwards |
 | `dead_logic` | some of its logic can never have an effect: a check whose answer is already settled (a branch that cannot run, a check repeated), or work thrown away, overwritten or undone |
 
@@ -206,27 +207,38 @@ move to a newer model.
 ## Calibrate the Jev layer
 
 A Jev question gives a note or a problem only from the thresholds that calibration found precise enough. The
-current thresholds, measured on 432 labelled functions:
+current thresholds, measured on 575 labelled functions:
 
 | Question | Note from | Problem from | Development set: hits, precision, recall at the problem threshold | Held-out set |
 |---|---|---|---|---|
-| `ocp` | 0.5 | 0.8 | 34 hits, 91%, 100% | 10 hits, 100% |
-| `dip` | 0.5 | 0.7 | 22 hits, 100%, 73% | 8 hits, 100% |
-| `dead_logic` | 0.6 | 0.7 | 33 hits, 94%, 97% | 10 hits, 90% |
-| `misleading` | 0.6 | 0.7 | 28 hits, 100%, 90% | 6 hits, 100% |
-| `simpler` | 0.8 | 0.8 | 33 hits, 97%, 78% | 11 hits, 91% |
+| `ocp` | 0.5 | 0.7 | 32 hits, 100%, 100% | 14 hits, 100% |
+| `dip` | 0.5 | 0.7 | 29 hits, 100%, 94% | 9 hits, 100% |
+| `overbuilt` | none | 0.7 | 28 hits, 100%, 93% | 9 hits, 100% |
+| `misleading` | 0.6 | 0.7 | 30 hits, 97%, 91% | 6 hits, 100% |
+| `simpler` | 0.8 | 0.8 | 31 hits, 97%, 77% | 11 hits, 91% |
 | `srp` | 0.7 | 0.8 | 22 hits, 100%, 58% | 6 hits, 100% |
-| `structure` | 0.6 | none | notes only: 34 hits, 82%, 85% at 0.6 | 11 hits, 82% |
+| `structure` | 0.7 | none | notes only: 32 hits, 84%, 73% at 0.7 | 7 hits, 100% |
+| `dead_logic` | 0.7 | none | notes only: 33 hits, 94%, 97% at 0.7 | 11 hits, 82% |
 
-`structure` reached 95% at 0.8 on the development set, but only 4 held-out functions reached that threshold, too few
-to confirm it, so it gives notes only. `scripts/jev_calibration.json` holds the full tables, with a 95% lower bound
-for each precision and how often Jev named the right kind (structure 40 of 41, simpler 32 of 34, dead logic 41 of 41
-when it was confident).
+`overbuilt` gives no notes below 0.7: at 0.5 only 10 of 15 held-out hits were right. `structure` reached 100% at
+0.85 on the development set, but with 14 hits, one short of the 15 a problem needs. `dead_logic` was confirmed on
+`holdout.txt` alone (9 of 10), but the newer held-out file added a false positive at 0.79 (a guard on a row count
+that a database driver can report as -1), so it now gives notes from 0.7. `scripts/jev_calibration.json` holds the
+full tables, with a 95% lower bound for each precision and how often Jev named the right kind (structure 53 of 54,
+simpler 32 of 35, dead logic 41 of 41 when it was confident).
 
 The labelled functions are in `calibration/*.txt`. Each one is written for calibration, labelled yes or no on every
-question, with the reason on its `why:` line. `holdout.txt` (90 functions) was labelled before any Jev answer for it
-was seen and is never relabelled; the other files (342 functions) are the development set, where 19 labels were
-corrected after review, each with its reason.
+question, with the reason on its `why:` line. The held-out files are labelled before any Jev answer for them is seen
+and are never relabelled. `holdout.txt` (90 functions) counts for every question except `dip` and `structure`,
+whose meaning changed after it was written, and `overbuilt`, which did not exist yet. `holdout-2.txt` (61
+functions) was written blind for those three and `ocp`; it does not count for `simpler` and `misleading`, where
+three of its labels proved wrong (its header names them). The other files (424 functions) are the development
+set, where labels were corrected after review, each with its reason: 19 in the first calibration, then 25 `dip`
+labels under the rule of two, 4 forwarding layers marked `overbuilt`, and 3 more after this run.
+
+The rule of two shapes the labels: one concrete client with no second implementation in view is not a `dip`
+finding, a chain of one or two cases is not `ocp`, a table or class with one entry is `overbuilt`, and a dict or
+tuple that never leaves its function is not `structure`.
 
 ```bash
 python3 <plugin>/scripts/jev_calibrate.py check            # offline: are the fixtures well formed and balanced?
@@ -246,10 +258,11 @@ does not confirm still informs: it becomes the note threshold when no note is le
 clears 80%.
 
 `simpler` and `misleading` are measured, and reported, only where the more specific questions they yield to stay
-quiet: code with dead logic or the wrong container is also a longer path, and a broken docstring promise is usually
-a dead-logic bug.
+quiet: code with dead logic, the wrong container or machinery for one case is also a longer path, and a broken
+docstring promise is usually a dead-logic bug.
 
 `label` works offline and adds functions from a repository you know, labelled from measured facts: SRP when a
 function has 150 or more lines and 15 or more `if` statements, OCP when it compares the same string 3 or more times,
-DIP when it imports inside itself and constructs a class, and small pure helpers of 8 to 25 lines as clean examples.
+and small pure helpers of 8 to 25 lines as clean examples. It gives no DIP positives: no syntax fact shows a second
+implementation in view.
 The label file contains that repository's source code; `.gitignore` keeps `*labels*.json` out of commits.

@@ -5,9 +5,14 @@ asked in the same request picks which kind of the smell it is, so the finding ca
 alone decides whether there is a finding; the Choice only words it. `covered_by` names the layer-1 kinds that
 already report the same thing with exact code, so a function they flag is not reported twice: a kind's own
 `covered_by` when Jev named the kind, the question's (all of them) when it was unsure. `yields_to` names
-more specific questions: when one of them fires on a function, this one stays quiet there. Code with dead logic
-or the wrong container is also a longer path, and a broken docstring promise is usually a dead-logic bug; the
-specific finding is the one worth reading.
+more specific questions: when one of them fires on a function, this one stays quiet there. Code with dead logic,
+the wrong container or machinery for one case is also a longer path, and a broken docstring promise is usually a
+dead-logic bug; the specific finding is the one worth reading.
+
+The questions follow the rule of two: no abstraction, injected dependency or handler table until a second real case
+exists. `dip` asks for a second implementation in view (or the clock or randomness in a decision), `ocp` for three
+or more cases, `structure` for a misfit that repeats or crosses the function's boundary, and `overbuilt` reports
+machinery that serves one case. No fix suggests an abstraction for a single case.
 
 Rewording a question changes its cached answers and its calibration: run jev_calibrate.py after any change here.
 """
@@ -47,24 +52,44 @@ QUESTIONS = {
         "does more than one job", "Split it into functions that each do one job, and keep this one as the summary."),
     "ocp": Question(
         "Jev/OCP", "The function in `source` picks its behaviour by comparing one kind, type, status or mode value "
-        "against several fixed cases.",
-        "It has an if/elif chain or several comparisons on one tag value (a string, enum member or type), so adding "
-        "a case means editing this function.",
-        "It has no such branching, or its branches test real conditions such as ranges, errors or empty input "
-        "rather than a tag. One membership test against a fixed group of values, such as allowed file extensions, "
-        "is a filter, not case-by-case behaviour.",
-        "picks its behaviour case by case on a kind or type tag",
-        "Use an Enum and a dict of handlers keyed by it, or one class per variant behind one interface."),
+        "against three or more fixed cases.",
+        "It has an if/elif chain, a match statement or several comparisons that test the same tag value (a string, "
+        "enum member or type) against three or more fixed cases, so each new case means editing this function.",
+        "It has no such branching; or it tests the tag against only one or two cases, such as a two-way choice or "
+        "one special case; or its branches test real conditions such as ranges, errors or empty input rather than "
+        "a tag. One membership test against a fixed group of values, such as allowed file extensions, is a filter, "
+        "not case-by-case behaviour.",
+        "picks its behaviour case by case on a tag, in three or more cases",
+        "If the branches only pick a value, replace them with a dict from the tag to the value. If each does real "
+        "work, use a dict from the tag to one function per case. No class per case."),
     "dip": Question(
-        "Jev/DIP", "The function in `source` creates or imports the concrete services it depends on instead of "
-        "receiving them.",
-        "Logic inside it builds a concrete client, HTTP or database session, connection, store or clock (or imports "
-        "a module inside the function), so a caller or a test cannot hand it a different one.",
-        "Its collaborators arrive as parameters or attributes; or it is pure computation; or its whole job is one "
-        "I/O step on what it was given, such as writing a file at the path passed in; or its whole job is building "
-        "and wiring the services, as a factory or a main() does.",
-        "creates the services it depends on instead of receiving them",
-        "Take the client, store or clock as a parameter or constructor argument."),
+        "Jev/DIP", "The function in `source` hard-codes a dependency that the code already needs in a second form.",
+        "Either it picks between two implementations of a service itself, by environment, setting, flag or test "
+        "mode (a fake store under test and S3 otherwise, a dry-run switch that swaps the mailer, a test-only path "
+        "that skips the real service); or it compares, adds or waits on the current time, or branches on a random "
+        "draw, inside its own logic, so its result changes from run to run and a test cannot pin it without "
+        "patching.",
+        "It uses one concrete client, connection, file or service and no second implementation is in view, even if "
+        "passing it in would be more flexible; or its job is the I/O call itself; or it is a factory or main() "
+        "that builds the services; or the service, the time and the random values arrive as parameters; or it "
+        "only stamps a record with the current time or a new random id.",
+        "hard-codes a dependency that already varies (a second implementation, a test-only path, the clock or "
+        "randomness)",
+        "Pass the one thing that varies in as a plain parameter: the service, chosen by the caller (main or the "
+        "test), or `now` or the random value. No interface or factory for it."),
+    "overbuilt": Question(
+        "Jev/Over-built", "The function in `source` builds machinery that serves only one case.",
+        "Inside it, an abstraction serves a single case: a dict of handlers, registry, factory or dispatch with one "
+        "entry or one product; a class, closure or strategy object defined or built to be used once; a loop over a "
+        "list of one step; settings or options assembled for values that never vary here; or the whole function "
+        "only hands its arguments to one other call.",
+        "It does its job directly; or every table, class, callback or option in it serves two or more cases in "
+        "this code; or a wrapper adds real work such as retries, validation, conversion or logging. A parameter "
+        "that receives a collaborator is no on its own: whether callers vary it cannot be seen here.",
+        "builds machinery that serves only one case",
+        "Inline it: call the one implementation directly, use the value itself, or let callers call the wrapped "
+        "function. Add the table, class or option when a second real case arrives.",
+        covered_by=("forwarder",)),
     "misleading": Question(
         "Jev/Naming", "The name or docstring of the function in `source` says something that its body does not do.",
         "A reader who trusts the name or docstring would be wrong about the function: the body does something "
@@ -74,31 +99,36 @@ QUESTIONS = {
         "Rename it for what it does, or change the body to do what the name and docstring promise.",
         yields_to=("dead_logic",)),
     "structure": Question(
-        "Jev/Data structure", "The function in `source` keeps its data in a structure that does not fit how the "
-        "data is used.",
-        "For example: it searches a list for membership or by key inside a loop where a set or dict would answer "
-        "at once; it keeps two or more lists in step by index instead of one list of records; it builds JSON, "
-        "CSV, SQL, XML, a URL or a file path by joining strings; or it passes a dict with fixed keys around as a "
-        "record.",
-        "Its lists, dicts, sets, tuples and strings fit how the data is looked up, combined and returned.",
-        "keeps its data in a structure that does not fit how it is used",
+        "Jev/Data structure", "The function in `source` keeps data that it reuses or that crosses its boundary in a "
+        "structure that does not fit how the data is used.",
+        "The misfit repeats or leaves the function. For example: it searches a list for membership or by key "
+        "inside a loop where a set or dict would answer at once; it keeps two or more lists in step by index; it "
+        "builds JSON, CSV, SQL, XML, a URL or a file path by joining strings and returns, writes, sends or runs it; "
+        "or a dict with fixed keys, or a tuple read by position, is passed in or returned as a record.",
+        "Its lists, dicts, sets, tuples and strings fit how the data is looked up, combined and returned; or the "
+        "misfit is a local one-off: one membership test outside any loop, a small dict or tuple built and read "
+        "only inside this function, a short pair such as (lat, lon) returned for the caller to unpack, or text "
+        "for a human message.",
+        "keeps data it shares or reuses in a structure that does not fit how it is used",
         "Use a set or a dict keyed by what you look up, one list of records instead of parallel lists, a "
         "dataclass for a record, and json, csv, pathlib or query parameters for structured text.",
         kinds={
-            "list_lookup": Kind("It searches a list for membership or by key, inside a loop or again and again.",
+            "list_lookup": Kind("It searches a list for membership or by key inside a loop, or again and again.",
                                 "searches a list item by item where a set or dict would answer at once",
                                 "Build a set, or a dict keyed by what you look up, once before the loop.",
                                 ("list_lookup",)),
             "parallel_lists": Kind("It keeps two or more lists in step by position.",
                                    "keeps parallel lists in step by index",
                                    "Keep one list of records (a dataclass or tuple per item) and loop over it."),
-            "string_built": Kind("It builds JSON, CSV, SQL, XML, a URL or a file path by joining or formatting strings.",
+            "string_built": Kind("It builds JSON, CSV, SQL, XML, a URL or a file path by joining or formatting "
+                                 "strings, and returns, writes, sends or runs it.",
                                  "builds structured text (JSON, CSV, SQL, XML, a URL or a path) by joining strings",
                                  "Build a dict or list and serialize it with json or csv; use pathlib for paths, "
                                  "urllib.parse for URLs and query parameters for SQL."),
-            "dict_record": Kind("It passes around a dict with fixed, known keys as a record.",
-                                "passes a dict with fixed keys around as a record",
-                                "Make the record a dataclass or TypedDict, so its fields are named and checked."),
+            "dict_record": Kind("A dict with fixed, known keys, or a tuple read by position, is passed in or "
+                                "returned as a record.",
+                                "passes a dict with fixed keys, or a tuple read by position, around as a record",
+                                "Make the record a dataclass (or a NamedTuple), so its fields are named and checked."),
         },
         kind_instructions="Which data-structure problem does the function in `source` have, if it has one?",
         covered_by=("list_lookup",)),
@@ -118,7 +148,8 @@ QUESTIONS = {
                             "reversed, a list or dict comprehension) does what a hand-written loop does.",
                             "re-implements a builtin or a comprehension with a hand-written loop",
                             "Replace the loop with the builtin or comprehension that does it: sum, any, all, min, "
-                            "max, sorted, enumerate, zip, or [... for ...].",
+                            "max, sorted, enumerate, zip, or [... for ...], when it keeps one `for` and one plain "
+                            "condition; otherwise the loop reads better.",
                             ("range_len", "loop_build", "loop_any")),
             "stdlib": Kind("A standard-library tool (Counter or defaultdict for tallies and groups, itertools, "
                            "functools, os.path, textwrap, datetime, shutil...) does what the code does by hand.",
@@ -136,7 +167,7 @@ QUESTIONS = {
         },
         kind_instructions="In what way does the function in `source` take a longer path than needed, if it does?",
         covered_by=("range_len", "loop_build", "loop_any", "bool_return", "hand_count", "hand_group"),
-        yields_to=("structure", "dead_logic")),
+        yields_to=("structure", "dead_logic", "overbuilt")),
     "dead_logic": Question(
         "Jev/Dead logic", "Some logic in the function in `source` can never have an effect.",
         "It has a branch or condition that can never be true, or is always true, given the code before it; "

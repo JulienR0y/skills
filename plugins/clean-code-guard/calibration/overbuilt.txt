@@ -1,0 +1,533 @@
+Calibration fixtures for the `overbuilt` question, with look-alikes that must answer no.
+
+Format: `### <function name>`, `yes:` (questions that are yes, or `none`), `why:`, a blank line, then the code.
+Every question not listed is a no.
+
+Label policy for this file:
+- overbuilt: inside the function, machinery serves a single case: a dict of handlers, registry, factory or
+  dispatch with one entry or product; a class, closure or strategy object defined or built to be used once; a loop
+  over a list of one step; settings or options assembled for values that never vary here; or the whole function
+  only hands its arguments to one other call.
+- No when it does its job directly, when every table, class, callback or option serves two or more cases in the
+  code, or when a wrapper adds real work (retries, validation, conversion, logging). A parameter that receives a
+  collaborator is no on its own: whether callers vary it cannot be seen from the function.
+- simpler is left no for the machinery itself: removing a layer that serves one case is this question's fix, and
+  simpler yields to it (the four simpler(layer) fixtures in simpler.txt, written first, carry both).
+Code here is written for calibration only and is never run.
+
+### export_rows
+yes: overbuilt
+why: a dict of exporters with one entry, looked up to call the one function it holds.
+
+def export_rows(rows, fmt):
+    """Rows exported in the requested format."""
+    exporters = {"csv": write_csv}
+    exporter = exporters.get(fmt)
+    if exporter is None:
+        raise ValueError(f"unsupported format {fmt}")
+    data = exporter(rows)
+    return data
+
+### make_notifier
+yes: overbuilt
+why: a factory with one product: every other kind raises.
+
+def make_notifier(kind, settings):
+    """The notifier for a delivery channel."""
+    if not settings.sender:
+        raise ValueError("notifications need a sender address")
+    if kind == "email":
+        return EmailNotifier(settings.smtp_host, settings.sender)
+    raise ValueError(f"unknown notifier kind {kind}")
+    # new channels get a branch here
+
+### total_price
+yes: overbuilt
+why: defines a calculator class inside the function only to call its one method once.
+
+def total_price(lines):
+    class PriceCalculator:
+        def __init__(self, items):
+            self.items = items
+
+        def total(self):
+            return sum(item.price * item.quantity for item in self.items)
+
+    calculator = PriceCalculator(lines)
+    return round(calculator.total(), 2)
+
+### display_name
+yes: overbuilt
+why: a list of one formatting strategy, looped over as if there were several.
+
+def display_name(user):
+    """The name shown next to a user's posts."""
+    name = user.full_name or user.login
+    strategies = [TitleCaseStrategy()]
+    for strategy in strategies:
+        name = strategy.apply(name)
+    if len(name) > 40:
+        name = name[:39] + "…"
+    return name
+
+### send_welcome
+yes: overbuilt
+why: an options dict holds fixed values that are read back once; the values themselves are simpler.
+
+def send_welcome(user, mailer):
+    """Send the welcome e-mail to a new user."""
+    options = {
+        "subject": "Welcome aboard",
+        "template": "welcome.html",
+    }
+    body = render_template(options["template"], user=user)
+    mailer.send(user.email, options["subject"], body)
+    return True
+
+### load_settings
+yes: overbuilt
+why: a registry of parsers with one entry (JSON), keyed by file suffix.
+
+def load_settings(path):
+    """Settings read from a file."""
+    parsers = {".json": json.loads}
+    parser = parsers.get(Path(path).suffix)
+    if parser is None:
+        raise ValueError(f"cannot read settings from {path}")
+    text = Path(path).read_text(encoding="utf-8")
+    return parser(text)
+
+### find_customer
+yes: overbuilt
+why: the whole function hands its argument to one repository call.
+
+def find_customer(customer_id):
+    """Look up a customer.
+
+    Args:
+        customer_id: the id of the customer to find.
+
+    Returns:
+        The customer, or None when there is no such customer.
+    """
+    return customer_repository.find(customer_id)
+
+### price_with_tax
+yes: overbuilt
+why: builds a closure factory to make one taxing function and calls it once.
+
+def price_with_tax(amount, rate):
+    """`amount` with tax at `rate` added, rounded to cents."""
+    def make_taxer(tax_rate):
+        def taxer(value):
+            return value * (1 + tax_rate)
+        return taxer
+
+    taxer = make_taxer(rate)
+    return round(taxer(amount), 2)
+
+### process_payment
+yes: overbuilt
+why: a pipeline object built around a single step.
+
+def process_payment(payment):
+    """Validate and settle a payment."""
+    pipeline = Pipeline(steps=[SettlePaymentStep()])
+    if payment.amount <= 0:
+        raise ValueError("payment amount must be positive")
+    result = pipeline.run(payment)
+    payment.settled = result.ok
+    return result
+
+### render_invoice
+yes: overbuilt
+why: registers one renderer class in a local registry and looks it up again immediately.
+
+def render_invoice(invoice):
+    """The invoice as PDF bytes."""
+    registry = {}
+    registry["pdf"] = PdfRenderer
+    renderer_class = registry["pdf"]
+    renderer = renderer_class(page_size="A4")
+    pdf = renderer.render(invoice)
+    invoice.rendered = True
+    return pdf
+
+### handle_event
+yes: overbuilt
+why: a handler table with one event type; every other event is ignored by the lookup.
+
+def handle_event(event):
+    """React to an event from the queue."""
+    handlers = {
+        "order.created": on_order_created,
+    }
+    handler = handlers.get(event.type)
+    if handler is None:
+        return False
+    handler(event)
+    return True
+
+### clean_value
+yes: overbuilt
+why: a list of one cleaning step, applied in a loop.
+
+def clean_value(value):
+    """A form value with surrounding spaces removed."""
+    steps = [str.strip]
+    for step in steps:
+        value = step(value)
+    if not value:
+        return None
+    return value
+
+### checksum
+yes: overbuilt
+why: a local config dict for an algorithm that never varies, read with a default equal to its only value.
+
+def checksum(data):
+    """Hex digest of `data` for the upload manifest."""
+    config = {"algorithm": "sha256", "encoding": "utf-8"}
+    algorithm = config["algorithm"]
+    digest = hashlib.new(algorithm)
+    digest.update(data.encode(config["encoding"]))
+    result = digest.hexdigest()
+    return result
+
+### log_audit
+yes: overbuilt
+why: defines a formatter class inside the function and uses it once to format one line.
+
+def log_audit(name, payload):
+    class JsonLineFormatter:
+        def format(self, event, data):
+            return json.dumps({"event": event, "data": data}, sort_keys=True)
+
+    formatter = JsonLineFormatter()
+    line = formatter.format(name, payload)
+    AUDIT_LOG.write(line + "\n")
+    return line
+
+### archive_post
+yes: overbuilt
+why: a dict of actions with one entry, indexed by a parameter that can only ever be that one action.
+
+def archive_post(post, action):
+    """Apply a moderation action to a post."""
+    actions = {"archive": move_to_archive}
+    if action not in actions:
+        raise ValueError(f"unsupported action {action}")
+    actions[action](post)
+    post.moderated = True
+    return post
+
+### load_records
+yes: overbuilt
+why: loops over a list holding one loader plugin to find one that supports the file.
+
+def load_records(path):
+    """Records read from a data file."""
+    plugins = [CsvLoader()]
+    for plugin in plugins:
+        if plugin.supports(path):
+            return plugin.load(path)
+    raise ValueError(f"no loader for {path}")
+    # loaders for other formats plug in here
+
+### next_batch
+yes: overbuilt
+why: a policy table with one policy, indexed by a policy name.
+
+def next_batch(queue, policy, size):
+    """The next jobs to run under a scheduling policy."""
+    policies = {"fifo": oldest_first}
+    pick = policies[policy]
+    batch = pick(queue.pending(), size)
+    for job in batch:
+        job.state = JobState.SCHEDULED
+    return batch
+
+### order_total_cents
+yes: overbuilt
+why: a table of lambdas with one entry to read one attribute.
+
+def order_total_cents(order):
+    """The order's total, in the currency's smallest unit."""
+    getters = {
+        "total": lambda o: o.total,
+    }
+    total = getters["total"](order)
+    cents = int(total * 100)
+    return cents
+
+### fetch_orders
+yes: overbuilt
+why: the whole function hands its arguments, unchanged, to one service call.
+
+def fetch_orders(customer_id, since=None):
+    """Fetch a customer's orders.
+
+    Args:
+        customer_id: whose orders to fetch.
+        since: only orders placed after this date, if given.
+
+    Returns:
+        The list of orders.
+    """
+    return order_service.fetch_orders(customer_id, since)
+
+### load_profile
+yes: overbuilt
+why: an async wrapper that only awaits one call with the same argument.
+
+async def load_profile(user_id):
+    """Load a user's profile.
+
+    Args:
+        user_id: the user whose profile to load.
+
+    Returns:
+        The profile.
+    """
+    return await profile_client.load_profile(user_id)
+
+### parse_iso_date
+yes: overbuilt
+why: an abstract base and its one subclass defined inside the function to parse one format.
+
+def parse_iso_date(text):
+    class DateParser(ABC):
+        @abstractmethod
+        def parse(self, value): ...
+
+    class IsoDateParser(DateParser):
+        def parse(self, value):
+            return date.fromisoformat(value)
+
+    return IsoDateParser().parse(text.strip())
+
+### create_invoice
+yes: overbuilt
+why: renames nothing and adds nothing: it passes its arguments to one call by keyword.
+
+def create_invoice(customer_id, lines, due_days):
+    """Create an invoice for a customer.
+
+    The invoice service does the work; this function exists so callers
+    do not import it directly.
+    """
+    return invoice_service.create(
+        customer_id=customer_id, lines=lines, due_days=due_days,
+    )
+
+### pick_shipping
+yes: overbuilt
+why: a carrier registry with one carrier, built and queried inside the function.
+
+def pick_shipping(parcel):
+    """The shipping option for a parcel."""
+    carriers = CarrierRegistry()
+    carriers.register("dhl", DhlCarrier())
+    carrier = carriers.get("dhl")
+    quote = carrier.quote(parcel.weight, parcel.destination)
+    parcel.carrier = "dhl"
+    return quote
+
+### word_count
+yes: overbuilt
+why: wraps the one counting rule in a strategy object built for this call only.
+
+def word_count(text):
+    """Number of words in `text`."""
+    counter = WordCounter(splitter=WhitespaceSplitter())
+    if not text:
+        return 0
+    count = counter.count(text)
+    logger.debug("counted %d words", count)
+    return count
+
+### status_label
+yes: overbuilt
+why: a mapping with one status, guarded as if more existed.
+
+def status_label(order):
+    """Label shown for an order's status."""
+    labels = {"shipped": "Shipped"}
+    if order.status not in labels:
+        raise ValueError(f"no label for status {order.status}")
+    label = labels[order.status]
+    if order.delayed:
+        label += " (delayed)"
+    return label
+
+### notify_admins
+yes: overbuilt
+why: a list of one channel looped over to send one message.
+
+def notify_admins(message, mailer):
+    """Tell the administrators about a problem."""
+    channels = [mailer]
+    sent = 0
+    for channel in channels:
+        channel.send(ADMIN_EMAIL, "Alert", message)
+        sent += 1
+    return sent
+
+### export_rows_any
+yes: none
+why: a table of four exporters, each a real case.
+
+def export_rows_any(rows, fmt):
+    """Rows exported in the requested format."""
+    exporters = {"csv": write_csv, "json": write_json, "xlsx": write_xlsx, "parquet": write_parquet}
+    exporter = exporters.get(fmt)
+    if exporter is None:
+        raise ValueError(f"unsupported format {fmt}")
+    data = exporter(rows)
+    return data
+
+### make_channel
+yes: ocp
+why: a factory with three products is not over-built (three real cases), but it picks them by comparing a kind string against each case.
+
+def make_channel(kind, settings):
+    """The notifier for a delivery channel."""
+    if kind == "email":
+        return EmailNotifier(settings.smtp_host, settings.sender)
+    if kind == "sms":
+        return SmsNotifier(settings.sms_key)
+    if kind == "push":
+        return PushNotifier(settings.push_key)
+    raise ValueError(f"unknown notifier kind {kind}")
+
+### clean_text
+yes: none
+why: a list of three cleaning steps, each real, applied in order.
+
+def clean_text(value):
+    """A text field cleaned for storage."""
+    steps = [str.strip, collapse_spaces, strip_control_characters]
+    for step in steps:
+        value = step(value)
+    if not value:
+        return None
+    return value
+
+### fetch_price_cents
+yes: none
+why: wraps one call but converts its answer to cents and validates it: real work.
+
+def fetch_price_cents(sku):
+    """Current price of a product, in cents."""
+    price = pricing_client.price(sku)
+    if price is None:
+        raise LookupError(sku)
+    cents = int(Decimal(price.amount) * 100)
+    if cents < 0:
+        raise ValueError(f"negative price for {sku}")
+    return cents
+
+### find_customer_logged
+yes: none
+why: wraps one call but logs slow lookups and a missing customer: real work.
+
+def find_customer_logged(customer_id):
+    """A customer, logging slow or failed lookups."""
+    started = time.perf_counter()
+    customer = customer_repository.find(customer_id)
+    elapsed = time.perf_counter() - started
+    if elapsed > 0.5:
+        logger.warning("slow customer lookup %s: %.2fs", customer_id, elapsed)
+    if customer is None:
+        logger.info("no customer %s", customer_id)
+    return customer
+
+### apply_pricing
+yes: none
+why: receives a pricing strategy as a parameter; whether callers vary it cannot be seen here.
+
+def apply_pricing(basket, strategy):
+    """Basket total under a pricing strategy."""
+    if not basket.lines:
+        return Decimal(0)
+    subtotal = sum(line.price * line.quantity for line in basket.lines)
+    discount = strategy.discount(basket, subtotal)
+    if discount > subtotal:
+        raise ValueError("discount larger than the basket")
+    return subtotal - discount
+
+### validate_signup
+yes: none
+why: loops over three real validators and collects their errors.
+
+def validate_signup(form):
+    """Problems with a signup form, empty when it is valid."""
+    validators = [check_email, check_password_strength, check_terms_accepted]
+    problems = []
+    for validate in validators:
+        problem = validate(form)
+        if problem:
+            problems.append(problem)
+    return problems
+
+### points_for
+yes: none
+why: a local dataclass gives names to the two values of each of many rows.
+
+def points_for(results):
+    """Ranking points per team from match results."""
+    @dataclass
+    class Tally:
+        wins: int = 0
+        draws: int = 0
+
+    tallies = defaultdict(Tally)
+    for result in results:
+        if result.draw:
+            tallies[result.home].draws += 1
+            tallies[result.away].draws += 1
+        else:
+            tallies[result.winner].wins += 1
+    return {team: 3 * t.wins + t.draws for team, t in tallies.items()}
+
+### retry_fetch
+yes: none
+why: a closure passed as a callback to an API that takes one; nothing is built for a single case.
+
+def retry_fetch(client, url):
+    """GET `url`, logging each failed attempt."""
+    def on_retry(attempt, error):
+        logger.warning("attempt %d for %s failed: %s", attempt, url, error)
+
+    response = client.get(url, retries=3, on_retry=on_retry)
+    response.raise_for_status()
+    return response.json()
+
+### send_alert
+yes: none
+why: sends one message directly; no table, class or option stands between it and the call.
+
+def send_alert(message, mailer):
+    """Tell the administrators about a problem."""
+    if not message.strip():
+        raise ValueError("empty alert")
+    subject = f"Alert: {message.splitlines()[0][:60]}"
+    mailer.send(ADMIN_EMAIL, subject, message)
+    logger.info("alert sent: %s", subject)
+    return True
+
+### route_upload
+yes: none
+why: a handler table with three content types, each a real case.
+
+def route_upload(upload):
+    """Store an upload with the handler for its content type."""
+    handlers = {
+        "image/png": store_image,
+        "image/jpeg": store_image,
+        "application/pdf": store_document,
+    }
+    handler = handlers.get(upload.content_type)
+    if handler is None:
+        raise ValueError(f"unsupported upload type {upload.content_type}")
+    return handler(upload)

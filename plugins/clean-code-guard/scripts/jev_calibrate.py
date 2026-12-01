@@ -28,9 +28,10 @@ MIN_HITS is 15: with 15 hits all right, the 95% Wilson lower bound on precision 
 hits all right (the old minimum) only bound it at 0.57.
 
 `label` derives labels from syntax facts in a repository you know: SRP positives are functions of 150+ lines with
-15+ ifs; OCP positives compare one string 3+ times; DIP positives import inside the function and construct a
-capitalised class; negatives are small pure helpers. Its label files hold that repository's source, so
-.gitignore keeps `*labels*.json` out of commits.
+15+ ifs; OCP positives compare one string 3+ times; negatives are small pure helpers, also negative for DIP. No
+syntax fact shows a DIP positive under the rule of two (a second implementation in view, or the clock in a
+decision), so `label` gives none. Its label files hold that repository's source, so .gitignore keeps
+`*labels*.json` out of commits.
 """
 from __future__ import annotations
 
@@ -58,7 +59,11 @@ MIN_HITS = 15
 # Held-out files, each with the questions whose labels in it are not used: they were written under an earlier
 # meaning of the question, or before it existed. Held-out labels are never rewritten, so a question whose meaning
 # changes is confirmed on a newer held-out file, written blind under its new meaning.
-HOLDOUTS = {"holdout.txt": frozenset()}
+# holdout.txt was labelled before dip and structure took the rule of two and the boundary condition, and before
+# overbuilt existed. holdout-2.txt was written for those questions and ocp; three of its labels for simpler and
+# misleading proved wrong after the run (see its header), so those two keep their confirmation on holdout.txt.
+HOLDOUTS = {"holdout.txt": frozenset({"dip", "structure", "overbuilt"}),
+            "holdout-2.txt": frozenset({"simpler", "misleading"})}
 HOLDOUT_MIN_HITS = 5
 MAX_CALLS = 2000
 YES = re.compile(r"(\w+)(?:\((\w+)\))?")
@@ -150,8 +155,6 @@ def labels_for(f, fact: dict) -> dict[str, bool]:
         found["srp"] = True
     if fact["dispatch"]:
         found["ocp"] = True
-    if fact["local_import"] and fact["constructs"]:
-        found["dip"] = True
     if pure and not fact["dispatch"]:
         found.update(srp=False, ocp=False, dip=False)
     return found
@@ -164,7 +167,7 @@ def stable(item: dict) -> str:
 def pick(pool: list[dict]) -> list[dict]:
     """A balanced, reproducible sample: PER_QUESTION positives per question plus NEGATIVES clean helpers."""
     chosen: dict[str, dict] = {}
-    for question in ("srp", "ocp", "dip"):
+    for question in ("srp", "ocp"):
         hits = sorted((i for i in pool if i["labels"].get(question) is True), key=stable)
         chosen.update({stable(i): i for i in hits[:PER_QUESTION]})
     clean = sorted((i for i in pool if i["labels"].get("srp") is False), key=stable)

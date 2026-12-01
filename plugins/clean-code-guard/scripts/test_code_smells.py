@@ -143,7 +143,8 @@ def test_jev_finding_says_what_is_wrong_and_the_fix() -> None:
     general = jev_review.QUESTIONS["structure"].fix
     assert texts == ["`f` keeps parallel lists in step by index (Jev 0.93). Keep one list of records (a dataclass "
                      "or tuple per item) and loop over it.",
-                     f"`f` keeps its data in a structure that does not fit how it is used (Jev 0.93). {general}"]
+                     f"`f` keeps data it shares or reuses in a structure that does not fit how it is used (Jev 0.93). "
+                     f"{general}"]
 
 
 def test_jev_general_questions_yield_to_specific_ones() -> None:
