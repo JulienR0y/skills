@@ -144,7 +144,8 @@ the same way wherever the key comes from.
 Do not put the key in this repository or in any committed file.
 
 It sends at most 6 functions per edit. It skips functions shorter than 8 lines and cuts each function at 12,000
-characters. It remembers answers, so an unchanged function is not sent twice. If the API cannot be reached, the
+characters. It remembers each answer per function and per question wording, so an unchanged function is not sent
+twice, and a reworded question is the only one asked again. If the API cannot be reached, the
 check is skipped and nothing is blocked.
 
 A changed function is reported only when its answer crossed a threshold that its old version stayed under.
