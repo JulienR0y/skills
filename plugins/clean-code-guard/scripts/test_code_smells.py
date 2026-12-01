@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 import jev_review
+import test_jev_key
 from pathlib import Path
 
 from code_smells import check, hook_output, hook_payload, reverse
@@ -124,7 +125,7 @@ def test_jev_ratchet() -> None:
 
 
 def test_jev_on_by_default_with_key_and_opt_out() -> None:
-    saved = {name: os.environ.pop(name, None) for name in ("CLEAN_CODE_JEV", "TYPESAFE_API_KEY")}
+    saved = {name: os.environ.pop(name, None) for name in test_jev_key.KEY_ENV}
     try:
         assert not jev_review.enabled()  # no key: nothing to send with
         os.environ["TYPESAFE_API_KEY"] = "synthetic-test-key"
@@ -229,18 +230,18 @@ def test_copilot_install_leaves_the_checker_to_tool_dispatch() -> None:
         (hook_file.parent / "tool-dispatch.json").write_text("{}", encoding="utf-8")
         install_copilot(copilot_home)
         assert not hook_file.exists()
-        assert (hook_file.parent / "clean-code-guard" / "code_smells.py").read_bytes() == SCRIPT.read_bytes()
+        installed = hook_file.parent / "clean-code-guard" / "code_smells.py"
+        assert installed.read_bytes() == SCRIPT.read_bytes()
+        checked = subprocess.run([sys.executable, str(installed), str(installed)], capture_output=True, text=True,
+                                 encoding="utf-8", errors="replace", env={**os.environ, "CLEAN_CODE_JEV": "0"})
+        assert checked.returncode in (0, 1) and "Error" not in checked.stderr, checked.stderr  # every module copied
 
 
 def run_all() -> int:
-    for test in (test_new_function_smells, test_moves_and_small_growth_stay_quiet, test_dispatch_smells,
-                 test_duplication, test_test_file_and_container_smells, test_jev_ratchet,
-                 test_jev_on_by_default_with_key_and_opt_out, test_hook_payload_per_agent,
-                 test_checks_code_outside_any_repository, test_hook_checks_edits_not_reads,
-                 test_hook_judges_an_edit_on_what_it_added, test_report_says_when_it_checked_the_whole_file,
-                 test_skill_states_the_limits_the_checker_uses, test_readme_states_what_jev_sends,
-                 test_copilot_install_leaves_the_checker_to_tool_dispatch):
-        test()
+    for module in (sys.modules[__name__], test_jev_key):
+        for name, test in vars(module).items():
+            if name.startswith("test_") and callable(test):
+                test()
     print("code_smells self-test: ok")
     return 0
 

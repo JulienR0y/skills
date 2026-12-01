@@ -40,7 +40,8 @@ repository-wide search for re-implemented helpers runs only inside a repository.
 | `skills/clean-code-guard/SKILL.md` | Tells the agent the rules, the limits and how to answer a finding. |
 | `scripts/code_smells.py` | The checker: hook mode, `--diff` mode, file mode and `--self-test`. |
 | `scripts/smell_rules.py` | The measurements behind layer 1. |
-| `scripts/jev_review.py` | Layer 2, the Jev questions. On when `TYPESAFE_API_KEY` is set. |
+| `scripts/jev_review.py` | Layer 2, the Jev questions. On when a TypeSafe key is configured. |
+| `scripts/jev_key.py` | Finds the TypeSafe key: `TYPESAFE_API_KEY`, or a secret in AWS Secrets Manager. |
 | `scripts/jev_calibrate.py` | Measures how precise each Jev question is, to decide which ones may block. |
 | `scripts/test_code_smells.py` | Tests for the checker. |
 | `scripts/install_copilot.py` | Installs the checker as a user-level VS Code Copilot hook. |
@@ -95,8 +96,8 @@ Sometimes the flagged code is right, for example a broad `except` at a boundary 
 
 ## The Jev layer
 
-The Jev layer is on whenever `TYPESAFE_API_KEY` is set. No API key ships with this plugin, so it stays off until
-you add your own key from https://typesafe.ai.
+The Jev layer is on whenever a TypeSafe key is configured: `TYPESAFE_API_KEY`, or an AWS secret (below). No API
+key ships with this plugin, so it stays off until you add your own key from https://typesafe.ai.
 
 When it is on, it sends the source of each new or changed function to `https://api.typesafe.ai/v1/systemone`.
 `TYPESAFE_API_KEY` also turns on `jev-skill-suggestion`, so setting it for that feature also sends your code. Check
@@ -106,6 +107,22 @@ that you are allowed to send that code to a third-party service before you set t
 export TYPESAFE_API_KEY=<your own key>
 export CLEAN_CODE_JEV=0   # optional: keep the key but turn this layer off
 ```
+
+A team can keep the key in AWS Secrets Manager instead, so nobody pastes it. When `TYPESAFE_API_KEY` is not set,
+`CLEAN_CODE_JEV_SECRET_ID` names the secret and `CLEAN_CODE_JEV_AWS_PROFILE` the AWS CLI profile that may read it
+(`CLEAN_CODE_JEV_AWS_REGION` is optional, default `us-east-1`). For example, AgentOS developers set:
+
+```bash
+export CLEAN_CODE_JEV_SECRET_ID=agentos/dev/tooling/typesafe-api-key
+export CLEAN_CODE_JEV_AWS_PROFILE=agentos-dev
+```
+
+The checker reads the secret with `aws secretsmanager get-secret-value`, so the AWS CLI must be on your PATH and
+signed in. If it cannot read the secret (no CLI, expired sign-in, access denied, a 5-second timeout), the Jev layer
+stays off for that edit and nothing is blocked. The hook starts a new process for every edit and an AWS call takes
+about a second, so the key is kept for an hour in `~/.cache/clean-code-guard/typesafe-key.json`, readable only by
+you. Delete that file to drop the key sooner, for example after the key is rotated. Your code goes to TypeSafe in
+the same way wherever the key comes from.
 
 Do not put the key in this repository or in any committed file.
 
