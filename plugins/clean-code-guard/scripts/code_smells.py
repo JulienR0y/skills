@@ -338,7 +338,8 @@ class Review:
         """Layer 2: design questions for new or changed functions (on when a TypeSafe key is configured, off with CLEAN_CODE_JEV=0)."""
         for v in jev_review.assess(self.jev_candidates):
             q = jev_review.QUESTIONS[v.question]
-            if not self.reported_in(v.qualname, q.covered_by):
+            covered = q.kinds[v.kind].covered_by if v.kind in q.kinds else q.covered_by
+            if not self.reported_in(v.qualname, covered):
                 self.add(v.line, f"jev_{v.question}", q.tag, jev_review.message(v), note=not v.blocks, fix="")
 
     def reported_in(self, qualname: str, kinds: tuple[str, ...]) -> bool:

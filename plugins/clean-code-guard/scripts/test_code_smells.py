@@ -157,16 +157,20 @@ def test_jev_general_questions_yield_to_specific_ones() -> None:
 def test_jev_stays_quiet_where_layer_one_named_the_code() -> None:
     source = ("def f(users, orders):\n    ids = [u.id for u in users]\n    for o in orders:\n"
               "        if o.uid in ids:\n            print(o)\n")
-    verdicts = [jev_review.Verdict(1, "f", "structure", 0.93, False), jev_review.Verdict(1, "f", "srp", 0.8, False)]
+    verdicts = [jev_review.Verdict(1, "f", "structure", 0.93, False), jev_review.Verdict(1, "f", "srp", 0.8, False),
+                jev_review.Verdict(1, "f", "structure", 0.93, False, "list_lookup"),
+                jev_review.Verdict(1, "f", "structure", 0.91, False, "string_built")]
     asked: list[list[str]] = []
     saved = jev_review.assess
     jev_review.assess = lambda candidates: asked.append([c.qualname for c in candidates]) or verdicts
     try:
-        found = {f.kind for f in check(None, source, "pkg/mod.py", None)}
+        found = check(None, source, "pkg/mod.py", None)
         check(None, source, "tests/test_mod.py", None)
     finally:
         jev_review.assess = saved
-    assert found == {"list_lookup", "jev_srp"}
+    assert {f.kind for f in found} == {"list_lookup", "jev_srp", "jev_structure"}
+    kept = [f.text for f in found if f.kind == "jev_structure"]
+    assert len(kept) == 1 and "builds structured text" in kept[0]  # another kind than the one layer 1 named
     assert asked == [["f"], []]  # a test file's functions are never sent: their strings hold code as data
 
 
