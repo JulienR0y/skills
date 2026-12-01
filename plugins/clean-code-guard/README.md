@@ -16,6 +16,22 @@ skill's [Limits table](skills/clean-code-guard/SKILL.md#limits), for example a f
 boolean flag parameter, or code copied from elsewhere in the repository. That table is the only written copy of the
 limits. A test fails when it differs from `LIMIT` in `scripts/smell_rules.py`.
 
+Layer 1 also reports code that takes a long path where Python has a direct one, and code that does nothing. Each
+message quotes the code it found and gives the direct version:
+
+| Kind | Example | Message suggests |
+|---|---|---|
+| `range_len` | `for i in range(len(rows))` whose body only reads `rows[i]` | `for row in rows`, or `zip(xs, ys)` |
+| `loop_build` | `names = []` then a loop that only appends to `names` | `names = [r.name for r in rows if r.active]`, `sum(...)`, a dict or set comprehension |
+| `loop_any` | a loop that only returns `True` on the first match, then `return False` | `return any(...)` or `return all(...)` |
+| `bool_return` | `if c: return True` then `return False` | `return c` |
+| `list_lookup` | `x in seen` inside a loop, where `seen` is a list built before the loop | a set, or a dict keyed by what you look up |
+| `hand_count`, `hand_group` | `d[k] = d.get(k, 0) + 1`, or `if k not in d: d[k] = []` | `collections.Counter`, `collections.defaultdict(list)` |
+| `unreachable` | a statement after `return`, `raise`, `continue` or `break` | delete it, or move it above |
+| `unused` | a local variable assigned and never read | delete the assignment, or use the value |
+
+These patterns are decidable from the syntax tree, so they are problems, not notes.
+
 Layer 2 runs when you have a TypeSafe API key. It sends each new or changed function to TypeSafe's Jev model and asks four questions. Does the
 function do more than one job? Does its name fail to describe what it does? Does it branch on a string or type tag
 that a table should replace? Does it build dependencies that it should receive instead? See "The Jev layer"
@@ -40,6 +56,7 @@ repository-wide search for re-implemented helpers runs only inside a repository.
 | `skills/clean-code-guard/SKILL.md` | Tells the agent the rules, the limits and how to answer a finding. |
 | `scripts/code_smells.py` | The checker: hook mode, `--diff` mode, file mode and `--self-test`. |
 | `scripts/smell_rules.py` | The measurements behind layer 1. |
+| `scripts/idiom_rules.py` | Layer 1's long-path and dead-code patterns, each with the direct version. |
 | `scripts/jev_review.py` | Layer 2, the Jev questions. On when a TypeSafe key is configured. |
 | `scripts/jev_key.py` | Finds the TypeSafe key: `TYPESAFE_API_KEY`, or a secret in AWS Secrets Manager. |
 | `scripts/jev_calibrate.py` | Measures how precise each Jev question is, to decide which ones may block. |
