@@ -54,6 +54,17 @@ def test_loops_that_only_search() -> None:
     assert kinds(finds) == []
 
 
+def test_rewrites_stay_readable_in_one_pass() -> None:
+    nested = "def f(grid):\n    out = []\n    for row in grid:\n        out.append([c for c in row])\n    return out\n"
+    both = ("def f(rows):\n    out = []\n    for r in rows:\n        if r.a and r.b:\n            out.append(r)\n"
+            "    return out\n")
+    choice = "def f(xs):\n    out = []\n    for x in xs:\n        out.append(x if x else 0)\n    return out\n"
+    search = "def f(xs):\n    for x in xs:\n        if x.a or x.b:\n            return True\n    return False\n"
+    flag = ("def f(xs):\n    hit = False\n    for x in xs:\n        if x.a and x.b:\n            hit = True\n"
+            "            break\n    return hit\n")
+    assert [kinds(s) for s in (nested, both, choice, search, flag)] == [[]] * 5
+
+
 def test_if_that_returns_a_bool() -> None:
     plain = "def f(a):\n    if a > 1:\n        return True\n    else:\n        return False\n"
     assert found(plain) == [("bool_return", "`if a > 1: return True` then `return False` is one line: "

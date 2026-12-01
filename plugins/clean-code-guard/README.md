@@ -30,7 +30,9 @@ message quotes the code it found and gives the direct version:
 | `unreachable` | a statement after `return`, `raise`, `continue` or `break` | delete it, or move it above |
 | `unused` | a local variable assigned and never read | delete the assignment, or use the value |
 
-These patterns are decidable from the syntax tree, so they are problems, not notes.
+These patterns are decidable from the syntax tree, so they are problems, not notes. A rewrite is suggested only
+when it stays readable in one pass: when the comprehension would hold another comprehension, a conditional
+expression or an `and`/`or` condition, the loop stays.
 
 Layer 2 runs when you have a TypeSafe API key. It sends each new or changed function to TypeSafe's Jev model and
 asks seven yes/no questions about what a syntax tree cannot judge:
