@@ -105,9 +105,13 @@ def statement_loop_parts(node: ast.For | ast.AsyncFor | ast.While) -> tuple[list
     return [node.iter] if hasattr(node, "iter") else [], list(node.body)
 
 
+def produced_values(node: ast.AST) -> list[ast.AST]:
+    """What a comprehension produces: its element, or a dict comprehension's key and value."""
+    return [getattr(node, name) for name in ("elt", "key", "value") if hasattr(node, name)]
+
+
 def comprehension_parts(node: ast.AST) -> tuple[list[ast.AST], list[ast.AST]]:
-    produced = [getattr(node, name) for name in ("elt", "key", "value") if hasattr(node, name)]
-    return [g.iter for g in node.generators], produced + [i for g in node.generators for i in g.ifs]
+    return [g.iter for g in node.generators], produced_values(node) + [i for g in node.generators for i in g.ifs]
 
 
 LOOP_PARTS = {**dict.fromkeys((ast.For, ast.AsyncFor, ast.While), statement_loop_parts),
@@ -462,6 +466,6 @@ DETECTORS = (range_len_loops, loop_builds, loop_searches, bool_returns, list_loo
              unused_values)
 
 
-def idioms(tree: ast.AST) -> list[Idiom]:
+def idioms(tree: ast.AST, detectors: tuple = DETECTORS) -> list[Idiom]:
     """Every instance of every pattern in `tree`."""
-    return [found for detect in DETECTORS for found in detect(tree)]
+    return [found for detect in detectors for found in detect(tree)]
