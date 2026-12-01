@@ -144,6 +144,16 @@ def test_jev_finding_says_what_is_wrong_and_the_fix() -> None:
                      "defaultdict for tallies."]
 
 
+def test_jev_general_questions_yield_to_specific_ones() -> None:
+    limits = {name: dict(jev_review.DEFAULT_GATE) for name in jev_review.QUESTIONS}
+    answers = {"simpler": 0.95, "misleading": 0.9, "dead_logic": 0.9, "srp": 0.1}
+    found = jev_review.judge(jev_review.Candidate("f", 1, "NEW", None), FakeJevCache({"NEW": answers}), limits)
+    assert [v.question for v in found] == ["dead_logic"]  # the same bug, reported once, by its specific question
+    limits["dead_logic"]["note"] = None  # a silent question does not silence the others
+    found = jev_review.judge(jev_review.Candidate("f", 1, "NEW", None), FakeJevCache({"NEW": answers}), limits)
+    assert sorted(v.question for v in found) == ["misleading", "simpler"]
+
+
 def test_jev_stays_quiet_where_layer_one_named_the_code() -> None:
     source = ("def f(users, orders):\n    ids = [u.id for u in users]\n    for o in orders:\n"
               "        if o.uid in ids:\n            print(o)\n")

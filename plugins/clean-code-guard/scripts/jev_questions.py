@@ -3,7 +3,10 @@
 Each question is a yes/no judgment (a Noul) whose yes means the smell is there. Some also carry kinds: a Choice
 asked in the same request picks which kind of the smell it is, so the finding can name the specific fix. The Noul
 alone decides whether there is a finding; the Choice only words it. `covered_by` names the layer-1 kinds that
-already report the same thing with exact code, so a function they flag is not reported twice.
+already report the same thing with exact code, so a function they flag is not reported twice. `yields_to` names
+more specific questions: when one of them fires on a function, this one stays quiet there. Code with dead logic
+or the wrong container is also a longer path, and a broken docstring promise is usually a dead-logic bug; the
+specific finding is the one worth reading.
 
 Rewording a question changes its cached answers and its calibration: run jev_calibrate.py after any change here.
 """
@@ -30,6 +33,7 @@ class Question:
     kinds: dict[str, Kind] = field(default_factory=dict)
     kind_instructions: str = ""
     covered_by: tuple[str, ...] = ()
+    yields_to: tuple[str, ...] = ()
 
 
 QUESTIONS = {
@@ -62,7 +66,8 @@ QUESTIONS = {
         "else, more (such as a getter that writes or deletes), less, or returns something different.",
         "The name and docstring describe what the body does, even if briefly.",
         "does something that its name or docstring does not say",
-        "Rename it for what it does, or change the body to do what the name and docstring promise."),
+        "Rename it for what it does, or change the body to do what the name and docstring promise.",
+        yields_to=("dead_logic",)),
     "structure": Question(
         "Jev/Data structure", "The function in `source` keeps its data in a structure that does not fit how the "
         "data is used.",
@@ -122,7 +127,8 @@ QUESTIONS = {
                           "Remove the layer and call the code it wraps directly."),
         },
         kind_instructions="In what way does the function in `source` take a longer path than needed, if it does?",
-        covered_by=("range_len", "loop_build", "loop_any", "bool_return")),
+        covered_by=("range_len", "loop_build", "loop_any", "bool_return"),
+        yields_to=("structure", "dead_logic")),
     "dead_logic": Question(
         "Jev/Dead logic", "Some logic in the function in `source` can never have an effect.",
         "It has a branch or condition that can never be true, or is always true, given the code before it; "

@@ -163,16 +163,28 @@ def kind_of(answers: dict, question: str) -> str | None:
     return picked["choice"] if isinstance(picked, dict) and picked["confidence"] >= KIND_CONFIDENCE else None
 
 
+def lowest_level(gate: dict) -> float | None:
+    """The answer from which a question gives any finding; None for a silent question."""
+    return min((t for t in (gate["block"], gate["note"]) if t is not None), default=None)
+
+
+def firing(answers: dict, limits: dict[str, dict]) -> set[str]:
+    """Questions whose answer reaches their lowest level, whatever the function's earlier answers were."""
+    return {name for name in QUESTIONS.keys() & answers.keys()
+            if lowest_level(limits[name]) is not None and answers[name] >= lowest_level(limits[name])}
+
+
 def judge(candidate: Candidate, cache: AnswerCache, limits: dict[str, dict]) -> list[Verdict]:
     new = cache.ask(candidate.source, candidate.qualname)
     if not new:
         return []
     old = cache.ask(candidate.old_source, candidate.qualname) if candidate.old_source else {}
+    fired = firing(new, limits)
     verdicts = []
-    for name in QUESTIONS.keys() & new.keys():
+    for name in fired - {q for q in fired if fired & set(QUESTIONS[q].yields_to)}:
         gate, p, before = limits[name], new[name], (old or {}).get(name, 0.0)
-        level = gate["block"] if gate["block"] is not None and p >= gate["block"] else gate["note"]
-        if p >= level and before < level:  # ratchet: only a function that crossed the line in this change
+        level = next(t for t in (gate["block"], gate["note"]) if t is not None and p >= t)  # it fired, so one is met
+        if before < level:  # ratchet: only a function that crossed the line in this change
             verdicts.append(Verdict(candidate.line, candidate.qualname, name, p, level == gate["block"], kind_of(new, name)))
     return verdicts
 
