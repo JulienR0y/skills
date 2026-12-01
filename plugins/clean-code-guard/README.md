@@ -161,7 +161,8 @@ Do not put the key in this repository or in any committed file.
 It sends at most 6 functions per edit. It skips functions shorter than 8 lines and cuts each function at 12,000
 characters. It remembers each answer per function and per question wording, so an unchanged function is not sent
 twice, and a reworded question is the only one asked again. If the API cannot be reached, the
-check is skipped and nothing is blocked.
+check is skipped and nothing is blocked. Test files get layer 1 only: their strings often hold code as test data,
+and Jev judges that code as if it were the test's own.
 
 A changed function is reported only when its answer crossed a threshold that its old version stayed under.
 

@@ -148,13 +148,16 @@ def test_jev_stays_quiet_where_layer_one_named_the_code() -> None:
     source = ("def f(users, orders):\n    ids = [u.id for u in users]\n    for o in orders:\n"
               "        if o.uid in ids:\n            print(o)\n")
     verdicts = [jev_review.Verdict(1, "f", "structure", 0.93, False), jev_review.Verdict(1, "f", "srp", 0.8, False)]
+    asked: list[list[str]] = []
     saved = jev_review.assess
-    jev_review.assess = lambda candidates: verdicts
+    jev_review.assess = lambda candidates: asked.append([c.qualname for c in candidates]) or verdicts
     try:
         found = {f.kind for f in check(None, source, "pkg/mod.py", None)}
+        check(None, source, "tests/test_mod.py", None)
     finally:
         jev_review.assess = saved
     assert found == {"list_lookup", "jev_srp"}
+    assert asked == [["f"], []]  # a test file's functions are never sent: their strings hold code as data
 
 
 

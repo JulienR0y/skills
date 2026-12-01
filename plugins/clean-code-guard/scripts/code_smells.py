@@ -229,7 +229,8 @@ class Review:
                 self.review_new_name(q, f)
             self.review_size(q, f, old)
             self.review_flags(q, f, old)
-            if q not in self.history.reused and (old is None or old.shape != f.shape):
+            # Tests hold code as data in their strings, and Jev judges that code as theirs: layer 1 only.
+            if not self.is_test and q not in self.history.reused and (old is None or old.shape != f.shape):
                 old_source = self.source_of(self.old_text, old) if q in self.old_fns else None
                 self.jev_candidates.append(jev_review.Candidate(q, f.node.lineno, self.source_of(self.new_text, f), old_source))
 
