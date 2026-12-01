@@ -60,10 +60,9 @@ MIN_HITS = 15
 # meaning of the question, or before it existed. Held-out labels are never rewritten, so a question whose meaning
 # changes is confirmed on a newer held-out file, written blind under its new meaning.
 # holdout.txt was labelled before dip and structure took the rule of two and the boundary condition, and before
-# overbuilt existed. holdout-2.txt was written for those questions and ocp; three of its labels for simpler and
-# misleading proved wrong after the run (see its header), so those two keep their confirmation on holdout.txt.
-HOLDOUTS = {"holdout.txt": frozenset({"dip", "structure", "overbuilt"}),
-            "holdout-2.txt": frozenset({"simpler", "misleading"})}
+# overbuilt existed. holdout-2.txt counts for every question; three of its simpler and misleading labels were
+# corrected after the results were seen, at Julien's call (see its header).
+HOLDOUTS = {"holdout.txt": frozenset({"dip", "structure", "overbuilt"}), "holdout-2.txt": frozenset()}
 HOLDOUT_MIN_HITS = 5
 MAX_CALLS = 2000
 YES = re.compile(r"(\w+)(?:\((\w+)\))?")

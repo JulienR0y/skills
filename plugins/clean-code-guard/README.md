@@ -231,25 +231,29 @@ current thresholds, measured on 575 labelled functions:
 | `ocp` | 0.5 | 0.7 | 32 hits, 100%, 100% | 14 hits, 100% |
 | `dip` | 0.5 | 0.7 | 29 hits, 100%, 94% | 9 hits, 100% |
 | `overbuilt` | none | 0.7 | 28 hits, 100%, 93% | 9 hits, 100% |
-| `misleading` | 0.6 | 0.7 | 30 hits, 97%, 91% | 6 hits, 100% |
-| `simpler` | 0.8 | 0.8 | 31 hits, 97%, 77% | 11 hits, 91% |
 | `srp` | 0.7 | 0.8 | 22 hits, 100%, 58% | 6 hits, 100% |
+| `misleading` | 0.7 | none | notes only: 30 hits, 97%, 91% at 0.7 | 8 hits, 88% |
+| `simpler` | 0.8 | none | notes only: 31 hits, 97%, 77% at 0.8 | 13 hits, 85% |
 | `structure` | 0.7 | none | notes only: 32 hits, 84%, 73% at 0.7 | 7 hits, 100% |
 | `dead_logic` | 0.7 | none | notes only: 33 hits, 94%, 97% at 0.7 | 11 hits, 82% |
 
 `overbuilt` gives no notes below 0.7: at 0.5 only 10 of 15 held-out hits were right. `structure` reached 100% at
-0.85 on the development set, but with 14 hits, one short of the 15 a problem needs. `dead_logic` was confirmed on
-`holdout.txt` alone (9 of 10), but the newer held-out file added a false positive at 0.79 (a guard on a row count
-that a database driver can report as -1), so it now gives notes from 0.7. `scripts/jev_calibration.json` holds the
-full tables, with a 95% lower bound for each precision and how often Jev named the right kind (structure 53 of 54,
-simpler 32 of 35, dead logic 41 of 41 when it was confident).
+0.85 on the development set, but with 14 hits, one short of the 15 a problem needs. `dead_logic`, `misleading` and
+`simpler` were confirmed on `holdout.txt` alone, but the newer held-out file brought each below 90% at its problem
+threshold, so they now give notes only. For `dead_logic` that was a false positive at 0.79 (a guard on a row count
+that a database driver can report as -1); for `misleading` and `simpler`, false positives such as a docstring Jev
+read as promising bytes and a per-branch variable it read as a detour. `scripts/jev_calibration.json` holds the full
+tables, with a 95% lower bound for each precision and how often Jev named the right kind (structure 53 of 54,
+simpler 32 of 36, dead logic 41 of 41 when it was confident).
 
 The labelled functions are in `calibration/*.txt`. Each one is written for calibration, labelled yes or no on every
 question, with the reason on its `why:` line. The held-out files are labelled before any Jev answer for them is seen
-and are never relabelled. `holdout.txt` (90 functions) counts for every question except `dip` and `structure`,
-whose meaning changed after it was written, and `overbuilt`, which did not exist yet. `holdout-2.txt` (61
-functions) was written blind for those three and `ocp`; it does not count for `simpler` and `misleading`, where
-three of its labels proved wrong (its header names them). The other files (424 functions) are the development
+and are not relabelled, with one exception below. `holdout.txt` (90 functions) counts for every question except
+`dip` and `structure`, whose meaning changed after it was written, and `overbuilt`, which did not exist yet.
+`holdout-2.txt` (61 functions) was written blind for those three and `ocp`, and counts for every question. Three of
+its labels, for `simpler` and `misleading`, proved wrong after the results were seen and were corrected at Julien's
+call (its header and their `why:` lines say so), so the held-out evidence for those two questions is weaker than a
+blind set. The other files (424 functions) are the development
 set, where labels were corrected after review, each with its reason: 19 in the first calibration, then 25 `dip`
 labels under the rule of two, 4 forwarding layers marked `overbuilt`, and 3 more after this run.
 

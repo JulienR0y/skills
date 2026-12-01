@@ -1,18 +1,17 @@
-Held-out fixtures, second file: written and labelled on 2026-12-01, before any Jev answer for them was seen, and
-never relabelled afterwards.
+Held-out fixtures, second file: written and labelled on 2026-12-01, before any Jev answer for them was seen.
 
 It holds the evidence for the questions whose meaning changed on 2026-12-01 (dip and structure, under the rule
 of two and the boundary condition), for the new overbuilt question, and more two-case look-alikes for ocp. Every
 function is labelled on every question, so it also adds held-out evidence for the others.
 
-Added after the first run, without touching a label: three labels for questions this file was not written for
-proved wrong. `sales_total` adds up in a loop what sum() gives, and `ranked` sorts pairs by hand where
-sorted(key=...) does it (both simpler); `latency_stats` returns a p95 its docstring does not mention
-(misleading). A held-out label is never corrected in place, so jev_calibrate.HOLDOUTS leaves this file's
-simpler and misleading labels out, and those two questions keep their confirmation on holdout.txt.
+One exception to the blind labelling: after the first run, three labels for questions this file was not written
+for proved wrong, and Julien chose on 2026-12-01 to correct them here, knowing it is a post-hoc correction.
+`sales_total` adds up in a loop what sum() gives, and `ranked` sorts pairs by hand where sorted(key=...) does it
+(both simpler); `latency_stats` returns a p95 its docstring does not mention (misleading). Their `why:` lines say
+so. The held-out evidence for simpler and misleading is therefore weaker than a blind set.
 
-jev_calibrate.py chooses thresholds on the development files only, then checks them here. If a label here turns
-out wrong, fix it in a new held-out file written blind, not by editing this one after reading Jev's answers.
+jev_calibrate.py chooses thresholds on the development files only, then checks them here. Any other label that
+turns out wrong is fixed in a new held-out file written blind, not by editing this one after reading Jev's answers.
 
 Format: `### <function name>`, `yes:` (questions that are yes, a kind in brackets, or `none`), `why:`, a blank line,
 then the code. Every question not listed is a no. The label policies are the ones stated in the development files.
@@ -490,8 +489,8 @@ def ship_order(order, carrier):
     return label
 
 ### latency_stats
-yes: structure(dict_record)
-why: returns a dict with fixed keys that callers read by string; a small dataclass names them.
+yes: structure(dict_record), misleading
+why: returns a dict with fixed keys that callers read by string; a small dataclass names them. Misleading corrected after Julien reviewed the results on 2026-12-01: the docstring promises minimum, maximum and mean, but the body also returns a p95, so the old "no" was wrong.
 
 def latency_stats(samples):
     """Minimum, maximum and mean of the latency samples."""
@@ -506,8 +505,8 @@ def latency_stats(samples):
     }
 
 ### sales_total
-yes: structure(dict_record)
-why: each sale is a tuple whose quantity and price are read as sale[2] and sale[3].
+yes: structure(dict_record), simpler(builtin)
+why: each sale is a tuple whose quantity and price are read as sale[2] and sale[3]. Simpler corrected after Julien reviewed the results on 2026-12-01: the loop only filters and adds up, which sum(... for sale in sales if ...) does directly, so the old "no" was wrong.
 
 def sales_total(sales, region):
     """Total revenue of a region's sales."""
@@ -825,8 +824,8 @@ def exchange_rate_cached(currency, cache, client):
     return rate
 
 ### ranked
-yes: none
-why: receives a scoring strategy as a parameter; whether callers vary it cannot be seen here.
+yes: simpler(builtin)
+why: receives a scoring strategy as a parameter; whether callers vary it cannot be seen here (overbuilt no). Simpler corrected after Julien reviewed the results on 2026-12-01: building (score, candidate) pairs, sorting them and unpacking them again is sorted(candidates, key=scorer.score, reverse=True), so the old "no" was wrong.
 
 def ranked(candidates, scorer):
     """Candidates sorted by score, best first."""
