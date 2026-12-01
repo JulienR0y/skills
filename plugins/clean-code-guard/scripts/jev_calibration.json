@@ -152,29 +152,29 @@
     },
     "misleading": {
       "note": {
-        "hits": 7,
-        "precision": 0.8571428571428571,
-        "precision_low95": 0.4868654966809702,
+        "hits": 9,
+        "precision": 0.7777777777777778,
+        "precision_low95": 0.4525833436728054,
         "recall": 1.0
       },
       "block": {
-        "hits": 6,
-        "precision": 1.0,
-        "precision_low95": 0.6096569663469354,
+        "hits": 8,
+        "precision": 0.875,
+        "precision_low95": 0.5291051942301385,
         "recall": 1.0
       }
     },
     "simpler": {
       "note": {
-        "hits": 11,
-        "precision": 0.9090909090909091,
-        "precision_low95": 0.6226353745137962,
+        "hits": 13,
+        "precision": 0.8461538461538461,
+        "precision_low95": 0.5776482949136899,
         "recall": 1.0
       },
       "block": {
-        "hits": 11,
-        "precision": 0.9090909090909091,
-        "precision_low95": 0.6226353745137962,
+        "hits": 13,
+        "precision": 0.8461538461538461,
+        "precision_low95": 0.5776482949136899,
         "recall": 1.0
       }
     }
@@ -205,12 +205,12 @@
       "block": null
     },
     "misleading": {
-      "note": 0.6,
-      "block": 0.7
+      "note": 0.7,
+      "block": null
     },
     "simpler": {
       "note": 0.8,
-      "block": 0.8
+      "block": null
     }
   },
   "kinds": {
@@ -221,10 +221,10 @@
       "right_overall": 55
     },
     "simpler": {
-      "labelled": 57,
-      "confident": 35,
+      "labelled": 59,
+      "confident": 36,
       "right_when_confident": 32,
-      "right_overall": 50
+      "right_overall": 51
     },
     "dead_logic": {
       "labelled": 41,
