@@ -13,6 +13,7 @@ import jev_review
 import test_clever_rules
 import test_idiom_rules
 import test_jev_calibrate
+import test_overbuilt_rules
 import test_jev_key
 from pathlib import Path
 
@@ -315,7 +316,8 @@ def test_copilot_install_leaves_the_checker_to_tool_dispatch() -> None:
 
 
 def run_all() -> int:
-    for module in (sys.modules[__name__], test_idiom_rules, test_clever_rules, test_jev_calibrate, test_jev_key):
+    for module in (sys.modules[__name__], test_idiom_rules, test_clever_rules, test_overbuilt_rules, test_jev_calibrate,
+                   test_jev_key):
         for name, test in vars(module).items():
             if name.startswith("test_") and callable(test):
                 test()
