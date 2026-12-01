@@ -3,7 +3,8 @@
 Each question is a yes/no judgment (a Noul) whose yes means the smell is there. Some also carry kinds: a Choice
 asked in the same request picks which kind of the smell it is, so the finding can name the specific fix. The Noul
 alone decides whether there is a finding; the Choice only words it. `covered_by` names the layer-1 kinds that
-already report the same thing with exact code, so a function they flag is not reported twice. `yields_to` names
+already report the same thing with exact code, so a function they flag is not reported twice: a kind's own
+`covered_by` when Jev named the kind, the question's (all of them) when it was unsure. `yields_to` names
 more specific questions: when one of them fires on a function, this one stays quiet there. Code with dead logic
 or the wrong container is also a longer path, and a broken docstring promise is usually a dead-logic bug; the
 specific finding is the one worth reading.
@@ -20,6 +21,7 @@ class Kind:
     when: str     # what Jev reads to pick this kind
     problem: str  # what is wrong, in plain words, after the function's name
     fix: str
+    covered_by: tuple[str, ...] = ()  # layer-1 kinds that report this kind with exact code
 
 
 @dataclass(frozen=True)
@@ -85,7 +87,8 @@ QUESTIONS = {
         kinds={
             "list_lookup": Kind("It searches a list for membership or by key, inside a loop or again and again.",
                                 "searches a list item by item where a set or dict would answer at once",
-                                "Build a set, or a dict keyed by what you look up, once before the loop."),
+                                "Build a set, or a dict keyed by what you look up, once before the loop.",
+                                ("list_lookup",)),
             "parallel_lists": Kind("It keeps two or more lists in step by position.",
                                    "keeps parallel lists in step by index",
                                    "Keep one list of records (a dataclass or tuple per item) and loop over it."),
@@ -115,15 +118,18 @@ QUESTIONS = {
                             "reversed, a list or dict comprehension) does what a hand-written loop does.",
                             "re-implements a builtin or a comprehension with a hand-written loop",
                             "Replace the loop with the builtin or comprehension that does it: sum, any, all, min, "
-                            "max, sorted, enumerate, zip, or [... for ...]."),
+                            "max, sorted, enumerate, zip, or [... for ...].",
+                            ("range_len", "loop_build", "loop_any")),
             "stdlib": Kind("A standard-library tool (Counter or defaultdict for tallies and groups, itertools, "
                            "functools, os.path, textwrap, datetime, shutil...) does what the code does by hand.",
                            "re-implements something the standard library already does",
-                           "Call the standard-library function that does this instead of re-implementing it."),
+                           "Call the standard-library function that does this instead of re-implementing it.",
+                           ("hand_count", "hand_group")),
             "detour": Kind("It takes extra steps: temporary variables, flags, type conversions or repeated work that "
                            "one direct expression avoids.",
                            "takes extra steps that one direct expression avoids",
-                           "Drop the temporary variables, flags and conversions, and return the expression itself."),
+                           "Drop the temporary variables, flags and conversions, and return the expression itself.",
+                           ("bool_return",)),
             "layer": Kind("It forwards to other code through a helper, class, parameter or option that adds nothing.",
                           "adds a layer that only forwards to other code",
                           "Remove the layer and call the code it wraps directly."),
@@ -146,13 +152,13 @@ QUESTIONS = {
                 "is always true, or repeats an earlier check.",
                 "has a check or branch whose outcome is already settled, so it can never matter",
                 "Delete the check or branch that cannot matter, or fix its condition if it was meant to test "
-                "something else."),
+                "something else.", ("unreachable",)),
             "work_thrown_away": Kind(
                 "A step whose result is thrown away, overwritten or undone before anything uses it, such as "
                 "`s.strip()` on its own line, a value replaced before it is read, or a change reversed later.",
                 "does work whose result is thrown away, overwritten or undone",
                 "Use the result where it was meant to go (assign calls such as `s.strip()`), or delete the step "
-                "that is thrown away or undone."),
+                "that is thrown away or undone.", ("unused",)),
         },
         kind_instructions="What kind of logic with no effect does the function in `source` have, if it has some?",
         covered_by=("unreachable", "unused")),
