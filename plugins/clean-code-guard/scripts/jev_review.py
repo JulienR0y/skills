@@ -28,9 +28,8 @@ MAX_STATE = 12_000
 MIN_LINES = 8
 MAX_FUNCTIONS = 6   # ponytail: bounds hook latency; the --diff run before handoff sees the rest
 TIMEOUT_SECONDS = 15
-QUESTIONS_VERSION = 1  # bump when a question's wording changes, so cached answers are not reused
 CALIBRATION = Path(__file__).with_name("jev_calibration.json")
-CACHE = Path(tempfile.gettempdir()) / "code_smells" / "jev-cache.json"
+CACHE = Path(tempfile.gettempdir()) / "code_smells" / "jev-answers.json"
 DEFAULT_GATE = {"note": 0.6, "block": None}
 
 
@@ -96,11 +95,15 @@ def gates() -> dict[str, dict]:
     return {name: {**DEFAULT_GATE, **calibrated.get(name, {})} for name in QUESTIONS}
 
 
-def request_body(source: str, qualname: str) -> dict:
-    questions = {name: {"type": "noul", "instructions": q.statement, "criteria": {"true": q.yes, "false": q.no}}
-                 for name, q in QUESTIONS.items()}
+def question_specs() -> dict[str, dict]:
+    """Every question as Jev receives it, by the name its answer comes back under."""
+    return {name: {"type": "noul", "instructions": q.statement, "criteria": {"true": q.yes, "false": q.no}}
+            for name, q in QUESTIONS.items()}
+
+
+def request_body(source: str, qualname: str, specs: dict[str, dict]) -> dict:
     state = {"language": "python", "function": qualname, "source": source[:MAX_STATE]}
-    return {"model": MODEL, "state": state, "questions": questions}
+    return {"model": MODEL, "state": state, "questions": specs}
 
 
 def post(body: dict) -> dict[str, float] | None:
@@ -115,11 +118,13 @@ def post(body: dict) -> dict[str, float] | None:
     except (OSError, ValueError) as exc:  # URLError and timeouts are OSError
         print(f"clean-code-guard: Jev unavailable ({type(exc).__name__})", file=sys.stderr)
         return None
-    return {name: answers[name]["noul"] for name in QUESTIONS if isinstance(answers.get(name, {}).get("noul"), (int, float))}
+    return {name: answers[name]["noul"] for name in body["questions"]
+            if isinstance(answers.get(name, {}).get("noul"), (int, float))}
 
 
 class AnswerCache:
-    """Answers keyed by function source, so an unchanged function is never sent twice."""
+    """Answers kept per function source and per question wording: an unchanged function is never sent twice,
+    and rewording one question asks only that question again."""
 
     def __init__(self) -> None:
         try:
@@ -127,19 +132,29 @@ class AnswerCache:
         except (OSError, ValueError):
             self.entries = {}
         self.dirty = False
+        self.calls = 0  # requests sent, so calibration can report what it spent
 
     @staticmethod
-    def key(source: str, qualname: str) -> str:
-        return hashlib.sha1(f"v{QUESTIONS_VERSION}:{MODEL}:{qualname}:{source[:MAX_STATE]}".encode()).hexdigest()
+    def key(source: str, qualname: str, spec: dict) -> str:
+        return hashlib.sha1(json.dumps([MODEL, qualname, source[:MAX_STATE], spec], sort_keys=True).encode()).hexdigest()
+
+    def missing(self, source: str, qualname: str) -> dict[str, dict]:
+        """The questions this function has no cached answer for."""
+        return {name: spec for name, spec in question_specs().items() if self.key(source, qualname, spec) not in self.entries}
 
     def ask(self, source: str, qualname: str) -> dict[str, float] | None:
-        key = self.key(source, qualname)
-        if key not in self.entries:
-            answer = post(request_body(source, qualname))
+        specs = question_specs()
+        missing = self.missing(source, qualname)
+        if missing:
+            self.calls += 1
+            answer = post(request_body(source, qualname, missing))
             if answer is None:
                 return None
-            self.entries[key], self.dirty = answer, True
-        return self.entries[key]
+            for name, value in answer.items():
+                self.entries[self.key(source, qualname, specs[name])] = value
+            self.dirty = True
+        found = {name: self.entries.get(self.key(source, qualname, spec)) for name, spec in specs.items()}
+        return {name: value for name, value in found.items() if value is not None}
 
     def save(self) -> None:
         if self.dirty:

@@ -1,6 +1,7 @@
 """Checks for code_smells.py. Run: python test_code_smells.py (or code_smells.py --self-test)."""
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
@@ -129,6 +130,29 @@ def test_jev_ratchet() -> None:
     changed = jev_review.Candidate("f", 3, "NEW", "OLD")
     assert jev_review.judge(changed, FakeJevCache({"NEW": {"srp": 0.95}, "OLD": {"srp": 0.97}}), limits) == []
 
+
+
+def test_jev_answers_are_cached_per_question() -> None:
+    sent: list[list[str]] = []
+
+    def fake_post(body: dict) -> dict[str, float]:
+        sent.append(sorted(body["questions"]))
+        return {name: 0.1 for name in body["questions"]}
+
+    saved = (jev_review.post, jev_review.CACHE, dict(jev_review.QUESTIONS))
+    with tempfile.TemporaryDirectory() as tmp:
+        jev_review.post, jev_review.CACHE = fake_post, Path(tmp) / "answers.json"
+        try:
+            cache = jev_review.AnswerCache()
+            assert set(cache.ask("SRC", "f")) == set(jev_review.QUESTIONS)
+            cache.ask("SRC", "f")  # unchanged: nothing sent
+            jev_review.QUESTIONS["srp"] = dataclasses.replace(jev_review.QUESTIONS["srp"], statement="Reworded.")
+            cache.ask("SRC", "f")  # only the reworded question goes out
+            assert sent == [sorted(saved[2]), ["srp"]] and cache.calls == 2
+        finally:
+            jev_review.post, jev_review.CACHE = saved[:2]
+            jev_review.QUESTIONS.clear()
+            jev_review.QUESTIONS.update(saved[2])
 
 
 def test_jev_on_by_default_with_key_and_opt_out() -> None:
