@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import jev_review
+from idiom_rules import TAGS as IDIOM_TAGS
+from idiom_rules import idioms
 from smell_rules import (LIMIT, Func, Scopes, classes, functions, git_root, is_test_path,
                          line_smells, literal_compares, oversized, parse, parse_functions, repo_index,
                          same_code, shapes, windows)
@@ -82,6 +84,10 @@ def line_findings(tree: ast.Module | None, is_test: bool) -> list[LineFinding]:
     if tree is None:
         return []
     return [LineFinding(kind, line, *LINE_SMELLS[kind]) for kind, lines in line_smells(tree, is_test).items() for line in lines]
+
+
+def idiom_findings(tree: ast.Module | None) -> list[LineFinding]:
+    return [] if tree is None else [LineFinding(i.kind, i.line, IDIOM_TAGS[i.kind], i.text) for i in idioms(tree)]
 
 
 @dataclass(frozen=True)
@@ -197,7 +203,8 @@ class Review:
 
     def run(self) -> list[Finding]:
         for step in (self.review_functions, self.report_copies, self.review_classes, self.review_file,
-                     self.review_literals, self.review_line_smells, self.review_windows, self.review_with_jev):
+                     self.review_literals, self.review_line_smells, self.review_idioms, self.review_windows,
+                     self.review_with_jev):
             step()
         kept = [f for f in self.out if not suppressed(self.new_text, f.line)]
         return sorted(set(kept), key=lambda f: (f.line, f.kind))
@@ -302,6 +309,10 @@ class Review:
 
     def review_line_smells(self) -> None:
         self.report_added(line_findings(self.old_tree, self.is_test), line_findings(self.new_tree, self.is_test))
+
+    def review_idioms(self) -> None:
+        """Code that takes a long path where Python has a direct one; each message names the direct one."""
+        self.report_added(idiom_findings(self.old_tree), idiom_findings(self.new_tree))
 
     def report_added(self, old: list[LineFinding], new: list[LineFinding]) -> None:
         """Report what a change added: in each function, every instance of a kind beyond its earlier count,
