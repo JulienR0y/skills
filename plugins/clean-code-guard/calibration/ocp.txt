@@ -686,3 +686,45 @@ def file_label(mime_type):
     if mime_type == "text/csv":
         return "Spreadsheet (CSV)"
     return "File"
+
+### carrier_note
+yes: none
+why: a two-way choice on the carrier is not open-ended dispatch.
+
+def carrier_note(order):
+    """The delivery note printed on the parcel."""
+    name = order.customer_name
+    if order.carrier == "dhl":
+        note = f"DHL parcel for {name}"
+    else:
+        note = f"Parcel for {name}"
+    if order.fragile:
+        note += " - FRAGILE"
+    return note
+
+### report_filename
+yes: none
+why: one special case on the format (PDF gets a date stamp) is a condition, not case-by-case dispatch.
+
+def report_filename(report, fmt):
+    """File name for a downloaded report."""
+    base = report.title.lower().replace(" ", "-")
+    if fmt == "pdf":
+        base += f"-{report.created:%Y%m%d}"
+    if len(base) > 80:
+        base = base[:80]
+    return f"{base}.{fmt}"
+
+### retries_for
+yes: none
+why: one special case for nightly jobs, then a default; no chain of cases.
+
+def retries_for(job):
+    """How many times a failed job is retried."""
+    if job.kind == "nightly":
+        retries = 5
+    else:
+        retries = 1
+    if job.critical:
+        retries += 2
+    return retries

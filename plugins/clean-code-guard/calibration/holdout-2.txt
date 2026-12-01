@@ -1,0 +1,878 @@
+Held-out fixtures, second file: written and labelled on 2026-12-01, before any Jev answer for them was seen, and
+never relabelled afterwards.
+
+It holds the evidence for the questions whose meaning changed on 2026-12-01 (dip and structure, under the rule
+of two and the boundary condition), for the new overbuilt question, and more two-case look-alikes for ocp. Every
+function is labelled on every question, so it also adds held-out evidence for the others.
+
+Added after the first run, without touching a label: three labels for questions this file was not written for
+proved wrong. `sales_total` adds up in a loop what sum() gives, and `ranked` sorts pairs by hand where
+sorted(key=...) does it (both simpler); `latency_stats` returns a p95 its docstring does not mention
+(misleading). A held-out label is never corrected in place, so jev_calibrate.HOLDOUTS leaves this file's
+simpler and misleading labels out, and those two questions keep their confirmation on holdout.txt.
+
+jev_calibrate.py chooses thresholds on the development files only, then checks them here. If a label here turns
+out wrong, fix it in a new held-out file written blind, not by editing this one after reading Jev's answers.
+
+Format: `### <function name>`, `yes:` (questions that are yes, a kind in brackets, or `none`), `why:`, a blank line,
+then the code. Every question not listed is a no. The label policies are the ones stated in the development files.
+
+### archive_expired_documents
+yes: dip
+why: a dry-run variable swaps the Glacier archiver for a logging one inside the archiving logic.
+
+def archive_expired_documents(documents):
+    """Move expired documents to cold storage."""
+    if os.getenv("DRY_RUN"):
+        archiver = LoggingArchiver()
+    else:
+        archiver = GlacierArchiver(ARCHIVE_VAULT)
+    moved = 0
+    for document in documents:
+        if document.expired:
+            archiver.archive(document.id, document.content)
+            moved += 1
+    return moved
+
+### thumbnail_for
+yes: dip
+why: under test it returns the image untouched instead of calling the image service: a test-only path.
+
+def thumbnail_for(image):
+    """A 256-pixel thumbnail of an uploaded image."""
+    if settings.TESTING:
+        return image
+    service = ImageService(settings.IMAGE_SERVICE_URL)
+    thumbnail = service.resize(image.data, width=256)
+    if thumbnail is None:
+        raise RuntimeError(f"no thumbnail for {image.id}")
+    return thumbnail
+
+### translate_title
+yes: dip
+why: builds a fake translator on CI and the DeepL client otherwise, inside the translation logic.
+
+def translate_title(title, language):
+    """A product title in another language."""
+    if not title.strip():
+        return title
+    client = FakeTranslator() if os.environ.get("CI") else DeepLClient(DEEPL_KEY)
+    result = client.translate(title, target=language)
+    translated = result.text.strip()
+    return translated or title
+
+### save_cart
+yes: dip
+why: a setting chooses between a Redis store and a file store inside the save logic.
+
+def save_cart(cart):
+    """Persist a shopping cart between visits."""
+    if settings.REDIS_URL:
+        store = RedisCartStore(settings.REDIS_URL)
+    else:
+        store = FileCartStore(settings.CART_DIR)
+    store.save(cart.session_id, cart.to_json())
+    cart.saved = True
+    return cart.session_id
+
+### coupon_live
+yes: dip
+why: compares the coupon window with the real current time inside the check.
+
+def coupon_live(coupon):
+    """Whether a coupon can be redeemed right now."""
+    if coupon.disabled:
+        return False
+    now = datetime.now(timezone.utc)
+    if now < coupon.starts_at:
+        return False
+    return now < coupon.ends_at
+
+### business_hours
+yes: dip
+why: tests the real weekday and hour inside the rule.
+
+def business_hours(office):
+    """Whether the office is open at this moment."""
+    now = datetime.now(office.timezone)
+    if now.weekday() >= 5:
+        return False
+    if now.date() in office.holidays:
+        return False
+    return 9 <= now.hour < 17
+
+### lottery_numbers
+yes: dip
+why: draws the numbers from the global random generator inside the function.
+
+def lottery_numbers(count, highest):
+    """`count` distinct numbers from 1 to `highest`, sorted."""
+    if count > highest:
+        raise ValueError("not enough numbers to draw from")
+    drawn = random.sample(range(1, highest + 1), count)
+    drawn.sort()
+    return drawn
+    # one draw per ticket
+
+### running_for
+yes: dip
+why: subtracts the start time from the real clock inside the label logic.
+
+def running_for(task):
+    """How long a task has been running, as text."""
+    seconds = int(time.time() - task.started_at)
+    if seconds < 60:
+        return f"{seconds}s"
+    minutes, seconds = divmod(seconds, 60)
+    if minutes < 60:
+        return f"{minutes}m {seconds}s"
+    return f"{minutes // 60}h {minutes % 60}m"
+
+### wait_for_file
+yes: dip
+why: sleeps and checks the real clock inside its polling loop, so tests wait for real.
+
+def wait_for_file(path, timeout):
+    """Wait until `path` exists; False if it never appears."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.exists():
+            return True
+        time.sleep(0.2)
+    return False
+    # used by the import job
+
+### offer_survey
+yes: dip
+why: a random draw decides whether this user sees the survey, inside the rule.
+
+def offer_survey(user):
+    """Whether to show the satisfaction survey to a user."""
+    if user.survey_done or user.is_staff:
+        return False
+    if user.visits < 3:
+        return False
+    shown = random.random() < SURVEY_RATE
+    return shown
+    # SURVEY_RATE is a share between 0 and 1
+
+### coupon_live_at
+yes: none
+why: the current time is a parameter.
+
+def coupon_live_at(coupon, now):
+    """Whether a coupon can be redeemed at `now`."""
+    if coupon.disabled:
+        return False
+    if now < coupon.starts_at:
+        return False
+    if now >= coupon.ends_at:
+        return False
+    return True
+
+### lottery_numbers_from
+yes: none
+why: the random generator arrives as a parameter.
+
+def lottery_numbers_from(rng, count, highest):
+    """`count` distinct numbers from 1 to `highest`, sorted."""
+    if count > highest:
+        raise ValueError("not enough numbers to draw from")
+    drawn = rng.sample(range(1, highest + 1), count)
+    drawn.sort()
+    return drawn
+    # one draw per ticket
+
+### thumbnail_with
+yes: none
+why: the image service is a parameter.
+
+def thumbnail_with(service, image):
+    """A 256-pixel thumbnail of an uploaded image."""
+    if image.data is None:
+        raise ValueError(f"image {image.id} has no data")
+    thumbnail = service.resize(image.data, width=256)
+    if thumbnail is None:
+        raise RuntimeError(f"no thumbnail for {image.id}")
+    return thumbnail
+
+### invoice_pdf_bytes
+yes: none
+why: its job is reading the file at the path it was given.
+
+def invoice_pdf_bytes(path):
+    """The bytes of a stored invoice PDF."""
+    with open(path, "rb") as handle:
+        data = handle.read()
+    if not data.startswith(b"%PDF"):
+        raise ValueError(f"{path} is not a PDF")
+    return data
+    # invoices are written by the billing job
+
+### post_webhook
+yes: none
+why: rule of two: one HTTP client for the one webhook, and the call is its job.
+
+def post_webhook(url, payload):
+    """Deliver an event to a customer's webhook."""
+    with httpx.Client(timeout=5) as client:
+        response = client.post(url, json=payload)
+    if response.status_code >= 500:
+        raise RuntimeError(f"webhook {url} failed with {response.status_code}")
+    return response.status_code
+    # 4xx answers are the customer's to fix
+
+### register_upload
+yes: none
+why: the clock and the random id only stamp the new record.
+
+def register_upload(user, filename, size):
+    """Record a new upload for a user."""
+    upload = Upload(
+        id=uuid.uuid4().hex,
+        owner_id=user.id,
+        filename=filename,
+        size=size,
+        uploaded_at=datetime.now(timezone.utc),
+    )
+    return upload
+
+### build_clients
+yes: none
+why: a composition root: building the clients is its whole job.
+
+def build_clients(config):
+    """The application's clients, from configuration."""
+    # the only place that names concrete clients
+    http = httpx.Client(base_url=config.api_url, timeout=10)
+    cache = redis.Redis(host=config.cache_host)
+    storage = S3Storage(config.bucket)
+    mailer = SmtpMailer(config.smtp_host)
+    return Clients(http=http, cache=cache, storage=storage, mailer=mailer)
+
+### sync_contacts
+yes: none
+why: rule of two: one CRM client and no second one in view.
+
+def sync_contacts(contacts):
+    """Push new contacts to the CRM."""
+    client = HubSpotClient(HUBSPOT_TOKEN)
+    pushed = 0
+    for contact in contacts:
+        if contact.synced:
+            continue
+        client.create_contact(contact.email, contact.name)
+        contact.synced = True
+        pushed += 1
+    return pushed
+
+### tax_code
+yes: ocp
+why: picks the tax code by comparing the product category against four cases.
+
+def tax_code(product):
+    """Tax code for a product on the invoice."""
+    category = product.category
+    if category == "food":
+        code = "T1"
+    elif category == "books":
+        code = "T2"
+    elif category == "clothing":
+        code = "T3"
+    elif category == "electronics":
+        code = "T4"
+    else:
+        code = "T0"
+    return code
+
+### render_cell
+yes: ocp
+why: a match on the cell type with four cases.
+
+def render_cell(cell):
+    """Text shown in a table cell."""
+    match cell.type:
+        case "text":
+            return cell.value
+        case "number":
+            return f"{cell.value:,.2f}"
+        case "date":
+            return cell.value.strftime("%d %b %Y")
+        case "bool":
+            return "yes" if cell.value else "no"
+    return ""
+
+### queue_for
+yes: ocp
+why: an isinstance chain over three message classes chooses the queue.
+
+def queue_for(message):
+    """The queue a message is sent to."""
+    if isinstance(message, OrderPlaced):
+        queue = "orders"
+    elif isinstance(message, PaymentFailed):
+        queue = "payments"
+    elif isinstance(message, ParcelShipped):
+        queue = "shipping"
+    else:
+        raise TypeError(type(message).__name__)
+    return queue
+
+### level_colour
+yes: ocp
+why: picks a colour by comparing the alert level enum against four members.
+
+def level_colour(alert):
+    """Colour of the badge for an alert level."""
+    level = alert.level
+    if level is Level.INFO:
+        return "blue"
+    if level is Level.WARNING:
+        return "orange"
+    if level is Level.ERROR:
+        return "red"
+    if level is Level.CRITICAL:
+        return "purple"
+    return "grey"
+
+### member_badge
+yes: none
+why: one special case for administrators, not a chain of cases.
+
+def member_badge(user):
+    """Badge text next to a member's name."""
+    badge = f"member since {user.joined:%Y}"
+    if user.role == "admin":
+        badge = "administrator"
+    if user.posts > 1000:
+        badge += ", top poster"
+    return badge
+    # roles other than admin share the default badge
+
+### file_icon
+yes: none
+why: a two-way choice on the file suffix.
+
+def file_icon(name):
+    """Icon for a file in the listing."""
+    suffix = Path(name).suffix.lower()
+    if suffix == ".pdf":
+        icon = "file-pdf"
+    else:
+        icon = "file"
+    if name.startswith("."):
+        icon += "-hidden"
+    return icon
+
+### distance_text
+yes: none
+why: a two-way choice between metric and imperial units.
+
+def distance_text(metres, system):
+    """A distance as text in the user's unit system."""
+    if metres < 0:
+        raise ValueError("negative distance")
+    if system == "metric":
+        return f"{metres / 1000:.1f} km"
+    miles = metres / 1609.344
+    return f"{miles:.1f} mi"
+
+### stage_progress
+yes: none
+why: looks the stage up in a table instead of branching on it.
+
+def stage_progress(order):
+    """Progress of an order through its stages, from 0 to 1."""
+    stages = ORDER_STAGES
+    if order.stage not in stages:
+        raise ValueError(f"unknown stage {order.stage}")
+    position = stages.index(order.stage)
+    return round(position / (len(stages) - 1), 2)
+    # ORDER_STAGES lists the stages in order
+
+### confirmed_attendees
+yes: structure(list_lookup)
+why: `paid` is a list searched once per attendee.
+
+def confirmed_attendees(attendees, payments):
+    """Attendees who have paid, in sign-up order."""
+    paid = [p.attendee_id for p in payments if p.status == "settled"]
+    confirmed = [a for a in attendees if a.id in paid]
+    if not confirmed:
+        raise LookupError("nobody has paid yet")
+    return confirmed
+    # payments arrive from the card processor
+
+### skus_in_order
+yes: structure(list_lookup)
+why: dedupes by searching the growing list `seen` on every line.
+
+def skus_in_order(lines):
+    """Each SKU once, in the order it first appears."""
+    seen = []
+    for line in lines:
+        sku = line.sku.strip().upper()
+        if sku in seen:
+            continue
+        seen.append(sku)
+    return seen
+    # used by the picking list
+
+### names_and_ages
+yes: structure(parallel_lists)
+why: returns two lists that callers must keep in step by index.
+
+def names_and_ages(people):
+    """Names and ages of the people, for the chart."""
+    names = []
+    ages = []
+    for person in people:
+        if person.birth_date is None:
+            continue
+        names.append(person.name)
+        ages.append(person.age())
+    return names, ages
+
+### record_score
+yes: structure(parallel_lists)
+why: a player's score lives at the same index in two lists that every update must touch.
+
+def record_score(player, points, players, scores):
+    """Add points to a player's score, adding the player if new."""
+    if player in players:
+        index = players.index(player)
+        scores[index] += points
+        return scores[index]
+    players.append(player)
+    scores.append(points)
+    return points
+
+### delete_old_rows
+yes: structure(string_built)
+why: pastes the table name and the date into the SQL text it runs.
+
+def delete_old_rows(cursor, table, before):
+    """Delete rows older than `before`; return how many went."""
+    query = "DELETE FROM " + table + " WHERE created_at < '" + before.isoformat() + "'"
+    cursor.execute(query)
+    deleted = cursor.rowcount
+    if deleted < 0:
+        raise RuntimeError("the driver did not report a row count")
+    return deleted
+
+### sitemap_xml
+yes: structure(string_built)
+why: builds XML by concatenating unescaped URLs into tags.
+
+def sitemap_xml(pages):
+    xml = '<?xml version="1.0"?><urlset>'
+    for page in pages:
+        xml += "<url><loc>" + page.url + "</loc>"
+        xml += "<lastmod>" + page.updated.isoformat() + "</lastmod></url>"
+    xml += "</urlset>"
+    return xml
+    # served at /sitemap.xml
+
+### ship_order
+yes: structure(dict_record)
+why: an order travels as a dict with fixed keys read by string throughout.
+
+def ship_order(order, carrier):
+    """Book a shipment for an order dict."""
+    address = order["address"]
+    label = carrier.book(
+        name=order["customer_name"],
+        street=address["street"],
+        city=address["city"],
+        postcode=address["postcode"],
+    )
+    order["tracking"] = label.tracking_number
+    return label
+
+### latency_stats
+yes: structure(dict_record)
+why: returns a dict with fixed keys that callers read by string; a small dataclass names them.
+
+def latency_stats(samples):
+    """Minimum, maximum and mean of the latency samples."""
+    if not samples:
+        raise ValueError("no samples")
+    ordered = sorted(samples)
+    return {
+        "min": ordered[0],
+        "max": ordered[-1],
+        "mean": sum(ordered) / len(ordered),
+        "p95": ordered[int(len(ordered) * 0.95) - 1],
+    }
+
+### sales_total
+yes: structure(dict_record)
+why: each sale is a tuple whose quantity and price are read as sale[2] and sale[3].
+
+def sales_total(sales, region):
+    """Total revenue of a region's sales."""
+    total = Decimal(0)
+    for sale in sales:
+        if sale[1] != region:
+            continue
+        total += sale[2] * sale[3]
+    if total < 0:
+        raise ValueError("negative revenue")
+    return total
+
+### write_orders_csv
+yes: structure(string_built)
+why: writes CSV by joining fields with commas, so a comma in a name breaks the file.
+
+def write_orders_csv(path, orders):
+    """Write the orders to a CSV file; return how many were written."""
+    with open(path, "w", encoding="utf-8") as out:
+        out.write("id,customer,total\n")
+        for order in orders:
+            out.write(str(order.id) + "," + order.customer + "," + str(order.total) + "\n")
+    return len(orders)
+    # opened by finance in a spreadsheet
+
+### known_country
+yes: none
+why: one membership test on a list, outside any loop.
+
+def known_country(code, settings_text):
+    """`code` if the settings list it, else ValueError."""
+    countries = [c.strip().upper() for c in settings_text.split(",")]
+    code = code.strip().upper()
+    if code not in countries:
+        raise ValueError(f"unknown country {code}")
+    return code
+    # the settings list is short
+
+### image_size
+yes: none
+why: returns a (width, height) pair for the caller to unpack.
+
+def image_size(header):
+    """(width, height) read from a PNG header."""
+    if header[:8] != PNG_SIGNATURE:
+        raise ValueError("not a PNG file")
+    width = int.from_bytes(header[16:20], "big")
+    height = int.from_bytes(header[20:24], "big")
+    if width == 0 or height == 0:
+        raise ValueError("empty image")
+    return width, height
+
+### busiest_weekday
+yes: none
+why: a local dict counts visits and never leaves the function, which returns one name.
+
+def busiest_weekday(visits):
+    """Name of the weekday with the most visits."""
+    if not visits:
+        raise ValueError("no visits")
+    counts = Counter(visit.at.strftime("%A") for visit in visits)
+    day, _ = counts.most_common(1)[0]
+    return day
+    # ties go to the day seen first
+
+### deploy_message
+yes: none
+why: joins strings into a chat message for people, not structured data.
+
+def deploy_message(service, version, author):
+    """The message posted when a deploy finishes."""
+    text = service + " " + version + " is live"
+    if author:
+        text += " (deployed by " + author + ")"
+    if version.endswith("-rc"):
+        text += ", release candidate"
+    return text
+
+### paid_attendees
+yes: none
+why: the look-alike done right: paid ids are a set.
+
+def paid_attendees(attendees, payments):
+    """Attendees who have paid, in sign-up order."""
+    paid = {p.attendee_id for p in payments if p.status == "settled"}
+    confirmed = [a for a in attendees if a.id in paid]
+    if not confirmed:
+        raise LookupError("nobody has paid yet")
+    return confirmed
+    # payments arrive from the card processor
+
+### event_body
+yes: none
+why: the JSON body is built as a dict and serialised with json.dumps.
+
+def event_body(event):
+    payload = {
+        "type": event.kind,
+        "id": event.id,
+        "at": event.at.isoformat(),
+        "data": event.data,
+    }
+    body = json.dumps(payload, sort_keys=True)
+    return body.encode("utf-8")
+
+### shipment_cost
+yes: none
+why: the shipment is a dataclass; the function computes from its typed fields.
+
+def shipment_cost(shipment: Shipment) -> Decimal:
+    """Cost of a shipment from its weight and zone."""
+    rate = ZONE_RATES.get(shipment.zone)
+    if rate is None:
+        raise ValueError(f"no rate for zone {shipment.zone}")
+    cost = rate * Decimal(shipment.weight_kg)
+    if shipment.express:
+        cost *= 2
+    return cost.quantize(Decimal("0.01"))
+
+### apply_refund
+yes: overbuilt
+why: a dict of actions with one entry, looked up to call the one function it holds.
+
+def apply_refund(payment, action):
+    """Apply a refund action to a payment."""
+    actions = {"full_refund": refund_in_full}
+    handler = actions.get(action)
+    if handler is None:
+        raise ValueError(f"unsupported refund action {action}")
+    result = handler(payment)
+    payment.refunded = True
+    return result
+
+### make_parser
+yes: overbuilt
+why: a factory with one product; every other kind raises.
+
+def make_parser(kind, encoding):
+    """The parser for an import file kind."""
+    if not encoding:
+        raise ValueError("an encoding is required")
+    if kind == "csv":
+        return CsvImportParser(encoding=encoding)
+    raise ValueError(f"unknown parser kind {kind}")
+    # other kinds will get their own branch
+
+### vat_due
+yes: overbuilt
+why: defines a calculator class inside the function only to call its one method once.
+
+def vat_due(invoice):
+    class VatCalculator:
+        def __init__(self, rate):
+            self.rate = rate
+
+        def due(self, amount):
+            return (amount * self.rate).quantize(Decimal("0.01"))
+
+    calculator = VatCalculator(VAT_RATE)
+    return calculator.due(invoice.net_total)
+
+### check_username
+yes: overbuilt
+why: a list of one validator looped over as if there were several.
+
+def check_username(name):
+    """Problems with a username, empty when it is valid."""
+    validators = [check_length]
+    problems = []
+    for validate in validators:
+        problem = validate(name)
+        if problem:
+            problems.append(problem)
+    return problems
+
+### send_receipt
+yes: overbuilt
+why: an options dict holds fixed values read back once; the values themselves are simpler.
+
+def send_receipt(order, mailer):
+    """E-mail the receipt for an order."""
+    options = {
+        "subject": f"Your receipt for order {order.number}",
+        "template": "receipt.html",
+    }
+    body = render_template(options["template"], order=order)
+    mailer.send(order.email, options["subject"], body)
+    return True
+
+### get_invoice
+yes: overbuilt
+why: the whole function hands its argument to one billing call.
+
+def get_invoice(invoice_id):
+    """Get an invoice from billing.
+
+    Args:
+        invoice_id: the invoice to get.
+
+    Returns:
+        The invoice.
+    """
+    return billing_api.get_invoice(invoice_id)
+
+### discounted
+yes: overbuilt
+why: builds a closure factory to make one discount function and calls it once.
+
+def discounted(price, percent):
+    """`price` after a percentage discount, rounded to cents."""
+    def make_discount(rate):
+        def apply(value):
+            return value * (1 - rate / 100)
+        return apply
+
+    discount = make_discount(percent)
+    return round(discount(price), 2)
+
+### serialize_event
+yes: overbuilt
+why: a serializer registry with one entry, registered and fetched in the same function.
+
+def serialize_event(event):
+    """The event as bytes for the queue."""
+    serializers = SerializerRegistry()
+    serializers.register("json", JsonSerializer())
+    serializer = serializers.get("json")
+    data = serializer.dumps(event.to_dict())
+    return data
+    # the queue only accepts bytes
+
+### handle_request
+yes: overbuilt
+why: a handler chain built around a single handler.
+
+def handle_request(request):
+    """Run a request through the middleware chain."""
+    chain = HandlerChain([AuthenticationHandler()])
+    if request.path.startswith("/health"):
+        return HealthResponse()
+    response = chain.handle(request)
+    response.headers["X-Handled"] = "1"
+    return response
+
+### unit_price
+yes: overbuilt
+why: a table of one lambda to read one field.
+
+def unit_price(line):
+    """Price of one unit on an order line."""
+    readers = {
+        "price": lambda l: l.price,
+    }
+    price = readers["price"](line)
+    if line.quantity == 0:
+        raise ValueError("empty order line")
+    return price / line.quantity
+
+### apply_payment_action
+yes: none
+why: a table of four actions, each a real case.
+
+def apply_payment_action(payment, action):
+    """Apply a payment action."""
+    actions = {
+        "capture": capture,
+        "void": void,
+        "full_refund": refund_in_full,
+        "partial_refund": refund_partly,
+    }
+    handler = actions.get(action)
+    if handler is None:
+        raise ValueError(f"unsupported payment action {action}")
+    return handler(payment)
+
+### check_password
+yes: none
+why: loops over three real validators.
+
+def check_password(password):
+    """Problems with a password, empty when it is valid."""
+    validators = [check_length, check_mixed_case, check_not_breached]
+    problems = []
+    for validate in validators:
+        problem = validate(password)
+        if problem:
+            problems.append(problem)
+    return problems
+
+### get_invoice_checked
+yes: none
+why: wraps one call but checks the answer and raises a clear error: real work.
+
+def get_invoice_checked(invoice_id):
+    """An invoice from billing; LookupError when billing has none."""
+    if not invoice_id:
+        raise ValueError("an invoice id is required")
+    invoice = billing_api.get_invoice(invoice_id)
+    if invoice is None:
+        raise LookupError(f"no invoice {invoice_id}")
+    return invoice
+
+### exchange_rate_cached
+yes: none
+why: wraps one call with a cache: real work.
+
+def exchange_rate_cached(currency, cache, client):
+    """Today's exchange rate for a currency, cached for an hour."""
+    key = f"rate:{currency}"
+    cached = cache.get(key)
+    if cached is not None:
+        return Decimal(cached)
+    rate = client.rate(currency)
+    cache.set(key, str(rate), ttl=3600)
+    return rate
+
+### ranked
+yes: none
+why: receives a scoring strategy as a parameter; whether callers vary it cannot be seen here.
+
+def ranked(candidates, scorer):
+    """Candidates sorted by score, best first."""
+    if not candidates:
+        return []
+    scored = [(scorer.score(c), c) for c in candidates]
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [c for _, c in scored]
+    # ties keep the candidates' order
+
+### leaderboard_rows
+yes: none
+why: a local NamedTuple names the fields of many rows.
+
+def leaderboard_rows(players):
+    """Rows for the leaderboard table, best first."""
+    class Row(NamedTuple):
+        name: str
+        points: int
+
+    rows = [Row(p.name, p.points) for p in players if p.active]
+    rows.sort(key=lambda row: row.points, reverse=True)
+    return rows
+
+### order_weight
+yes: none
+why: computes directly; no machinery.
+
+def order_weight(order):
+    """Total weight of an order in kilograms."""
+    if not order.lines:
+        return 0.0
+    grams = sum(line.product.weight_g * line.quantity for line in order.lines)
+    if grams > MAX_PARCEL_GRAMS:
+        raise ValueError("order too heavy for one parcel")
+    return grams / 1000
+
+### make_reader
+yes: none
+why: a factory with two real products is not over-built, and a two-way choice is not open-ended dispatch.
+
+def make_reader(kind, encoding):
+    """The reader for an import file kind."""
+    if kind == "csv":
+        return CsvReader(encoding=encoding)
+    if kind == "json":
+        return JsonReader(encoding=encoding)
+    raise ValueError(f"unknown reader kind {kind}")
+    # the import page offers these two kinds

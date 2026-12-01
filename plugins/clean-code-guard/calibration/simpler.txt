@@ -455,8 +455,8 @@ def describe_timestamp(stamp):
     return f"{weekday} {date}, afternoon"
 
 ### notify_user_by_email
-yes: simpler(layer)
-why: a wrapper that renames its parameters and forwards them unchanged; callers could call send_email directly.
+yes: simpler(layer), overbuilt
+why: a wrapper that renames its parameters and forwards them unchanged; callers could call send_email directly (overbuilt: a layer that only forwards).
 
 def notify_user_by_email(recipient_address, subject_line, message_body, sender_address=None):
     """Send an e-mail to a user."""
@@ -468,8 +468,8 @@ def notify_user_by_email(recipient_address, subject_line, message_body, sender_a
     # kept for the old API
 
 ### run_export
-yes: simpler(layer)
-why: unpacks an options dict into locals only to pack the same values into a call; pass the options through.
+yes: simpler(layer), overbuilt
+why: unpacks an options dict into locals only to pack the same values into a call; pass the options through (overbuilt: a layer that only forwards).
 
 def run_export(exporter, options):
     """Run the export with the given options."""
@@ -481,8 +481,8 @@ def run_export(exporter, options):
     return result
 
 ### total_weight
-yes: simpler(layer)
-why: defines and instantiates a class inside the function only to call its one method once.
+yes: simpler(layer), overbuilt
+why: defines and instantiates a class inside the function only to call its one method once (overbuilt: a class built for one use).
 
 def total_weight(parcels):
     class WeightCalculator:
@@ -495,8 +495,8 @@ def total_weight(parcels):
     return WeightCalculator(parcels).calculate()
 
 ### customer_city
-yes: simpler(layer)
-why: wraps attribute access in a lambda-based dispatch to read one field.
+yes: simpler(layer), overbuilt
+why: wraps attribute access in a lambda-based dispatch to read one field (overbuilt: a dispatch table that serves one read each).
 
 def customer_city(customer):
     """The city of the customer's billing address."""

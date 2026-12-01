@@ -4,9 +4,13 @@ Format: `### <function name>`, then `yes:` with the questions that are yes for t
 or `none`), then `why:` with the reason, a blank line and the code. Every question not listed is a no.
 
 Label policy for this file:
-- structure: the data sits in a container that does not fit its use: a list searched for membership or by key
-  in a loop, lists kept in step by index, JSON/CSV/SQL/XML/URL/path text built from strings, a dict with fixed
-  keys used as a record.
+- structure: the data sits in a container that does not fit its use, and the misfit repeats or crosses the
+  function's boundary: a list searched for membership or by key in a loop, lists kept in step by index,
+  JSON/CSV/SQL/XML/URL/path text built from strings and returned, written, sent or run, a dict with fixed keys
+  or a tuple read by position passed in or returned as a record.
+- A local one-off is no: one membership test outside a loop, a small dict or tuple built and read only inside
+  the function, a short pair such as (lat, lon) returned to unpack, text for a human message. (Since 2026-12-01;
+  the earlier positives all repeat or cross the boundary, so no label changed.)
 - simpler: only when, with the same containers, a shorter direct computation exists (a comprehension, zip, a
   builtin). Moving to a better container is the structure question, not this one.
 Code here is written for calibration only and is never run.
@@ -708,3 +712,142 @@ def invalid_statuses(records):
         if record.status is not None
         and record.status.strip().lower() not in KNOWN_STATUSES
     )
+
+### parse_access_line
+yes: structure(dict_record)
+why: returns a five-field tuple that every caller must read by position.
+
+def parse_access_line(line):
+    """Fields of one access-log line."""
+    parts = line.split()
+    if len(parts) < 7:
+        raise ValueError(f"short log line: {line!r}")
+    timestamp = datetime.fromisoformat(parts[0])
+    status = int(parts[3])
+    duration_ms = float(parts[6])
+    return (timestamp, parts[1], parts[2], status, duration_ms)
+
+### slow_requests
+yes: structure(dict_record)
+why: receives rows as tuples and reads the path and duration by index, row[2] and row[4].
+
+def slow_requests(rows, limit_ms):
+    """Paths of requests slower than `limit_ms`, slowest first."""
+    slow = [row for row in rows if row[4] > limit_ms]
+    if not slow:
+        return []
+    slow.sort(key=lambda row: row[4], reverse=True)
+    paths = [row[2] for row in slow]
+    logger.info("%d slow requests", len(paths))
+    return paths
+
+### contact_line
+yes: structure(dict_record)
+why: a contact arrives as a tuple whose name, company and e-mail are read as contact[0], contact[1] and contact[3].
+
+def contact_line(contact):
+    """One line for the address book printout."""
+    name = contact[0].strip()
+    company = contact[1]
+    email = contact[3]
+    if company:
+        return f"{name} ({company}) <{email}>"
+    return f"{name} <{email}>"
+    # contacts come from the CRM export
+
+### fastest_route
+yes: structure(dict_record)
+why: routes are tuples (origin, destination, km, minutes) read by index throughout.
+
+def fastest_route(routes, origin, destination):
+    """The quickest known route between two places."""
+    candidates = [r for r in routes if r[0] == origin and r[1] == destination]
+    if not candidates:
+        raise LookupError(f"no route from {origin} to {destination}")
+    best = min(candidates, key=lambda r: r[3])
+    if best[2] <= 0:
+        raise ValueError("route with no distance")
+    return best
+
+### order_summary_line
+yes: simpler(builtin)
+why: a small dict of running totals is built and read only inside the function, which returns text for a person (structure no); but the loop only counts and adds up what len() and sum() give directly (simpler, corrected after review).
+
+def order_summary_line(orders):
+    """One line summarising a batch of orders."""
+    stats = {"count": 0, "total": Decimal(0)}
+    for order in orders:
+        stats["count"] += 1
+        stats["total"] += order.total
+    if not stats["count"]:
+        return "no orders"
+    return f"{stats['count']} orders, {stats['total']:.2f} EUR in all"
+
+### parse_point
+yes: none
+why: returns a short (lat, lon) pair for the caller to unpack.
+
+def parse_point(text):
+    """(lat, lon) from text such as '52.37 4.89'."""
+    parts = text.split()
+    if len(parts) != 2:
+        raise ValueError(f"expected two numbers, got {text!r}")
+    lat, lon = float(parts[0]), float(parts[1])
+    if not -90 <= lat <= 90:
+        raise ValueError(f"latitude out of range: {lat}")
+    return lat, lon
+
+### job_log_message
+yes: none
+why: joins strings into a message for a person to read, not into structured data.
+
+def job_log_message(job, seconds):
+    """The line logged when a job finishes."""
+    message = "job " + job.name + " finished in " + f"{seconds:.1f}s"
+    if job.retries:
+        message += " after " + str(job.retries) + " retries"
+    if job.warnings:
+        message += " with warnings"
+    return message
+    # read by the operators on call
+
+### receipt_footer
+yes: none
+why: a tuple of shop details is unpacked on the next line and never leaves the function.
+
+def receipt_footer(order):
+    """The closing lines of a printed receipt."""
+    shop = ("Corner Books", "12 High Street", "VAT GB123456789")
+    name, street, vat_number = shop
+    lines = [name, street]
+    if order.vat_receipt:
+        lines.append(vat_number)
+    lines.append(f"Thank you, order {order.number}")
+    return "\n".join(lines)
+
+### mean_and_spread
+yes: none
+why: returns a two-value pair that callers unpack at once.
+
+def mean_and_spread(values):
+    """Mean and standard deviation of the values."""
+    if not values:
+        raise ValueError("no values")
+    mean = sum(values) / len(values)
+    variance = sum((v - mean) ** 2 for v in values) / len(values)
+    spread = variance ** 0.5
+    return mean, spread
+
+### first_two_words
+yes: none
+why: one membership test on a local list, outside any loop.
+
+def first_two_words(text, stop_words_text):
+    """The first two words of `text`, unless the first is a stop word."""
+    stop_words = [w.strip() for w in stop_words_text.split(",")]
+    words = text.split()
+    if not words:
+        return ""
+    if words[0].lower() in stop_words:
+        return " ".join(words[1:3])
+    return " ".join(words[:2])
