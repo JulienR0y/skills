@@ -138,8 +138,10 @@ def test_jev_finding_says_what_is_wrong_and_the_fix() -> None:
     limits = {name: dict(jev_review.DEFAULT_GATE) for name in jev_review.QUESTIONS}
     sure = {"structure": 0.93, "structure_kind": {"choice": "parallel_lists", "confidence": 0.9}}
     unsure = {**sure, "structure_kind": {"choice": "parallel_lists", "confidence": 0.4}}
-    texts = [jev_review.message(v) for answers in (sure, unsure)
-             for v in jev_review.judge(jev_review.Candidate("f", 1, "NEW", None), FakeJevCache({"NEW": answers}), limits)]
+    texts = []
+    for answers in (sure, unsure):
+        found = jev_review.judge(jev_review.Candidate("f", 1, "NEW", None), FakeJevCache({"NEW": answers}), limits)
+        texts += [jev_review.message(v) for v in found]
     general = jev_review.QUESTIONS["structure"].fix
     assert texts == ["`f` keeps parallel lists in step by index (Jev 0.93). Keep one list of records (a dataclass "
                      "or tuple per item) and loop over it.",

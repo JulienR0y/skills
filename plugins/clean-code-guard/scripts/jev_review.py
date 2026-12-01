@@ -79,9 +79,10 @@ def question_specs() -> dict[str, dict]:
     """Every question as Jev receives it, by the name its answer comes back under."""
     specs = {name: {"type": "noul", "instructions": q.instructions, "criteria": {"true": q.yes, "false": q.no}}
              for name, q in QUESTIONS.items()}
-    specs.update({name + KIND: {"type": "choice", "instructions": q.kind_instructions,
-                                "criteria": {kind: k.when for kind, k in q.kinds.items()}}
-                  for name, q in QUESTIONS.items() if q.kinds})
+    for name, q in QUESTIONS.items():
+        if q.kinds:
+            criteria = {kind: k.when for kind, k in q.kinds.items()}
+            specs[name + KIND] = {"type": "choice", "instructions": q.kind_instructions, "criteria": criteria}
     return specs
 
 

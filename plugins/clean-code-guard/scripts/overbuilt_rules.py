@@ -73,7 +73,8 @@ def name_of(node: ast.AST) -> str:
 
 
 def decorator_names(fn: ast.AST) -> set[str]:
-    return {name_of(d.func if isinstance(d, ast.Call) else d) for d in fn.decorator_list}
+    """`app.route` for `@app.route("/x")` as for `@app.route`: a decorator called or not."""
+    return {name_of(getattr(d, "func", d)) for d in fn.decorator_list}
 
 
 # ---- an abstract base class with one subclass -------------------------------------------------
@@ -174,6 +175,11 @@ def dotted(node: ast.AST) -> bool:
     return isinstance(node, ast.Name) and node.id != "super"
 
 
+def unstarred(arg: ast.expr) -> ast.expr:
+    """`args` for `*args`; any other argument as it is."""
+    return arg.value if isinstance(arg, ast.Starred) else arg
+
+
 def forwarded_call(fn: ast.AST) -> ast.Call | None:
     """The call `fn` hands every argument to, unchanged, when that call is its whole body.
 
@@ -190,7 +196,7 @@ def forwarded_call(fn: ast.AST) -> ast.Call | None:
     adapts = isinstance(fn, ast.AsyncFunctionDef) and not isinstance(value, ast.Await)
     if not isinstance(call, ast.Call) or adapts or not dotted(call.func) or name_of(call.func) == fn.name:
         return None
-    given = [a.value if isinstance(a, ast.Starred) else a for a in call.args] + [k.value for k in call.keywords]
+    given = [unstarred(a) for a in call.args] + [k.value for k in call.keywords]
     names = [g.id for g in given if isinstance(g, ast.Name)]
     return call if len(names) == len(given) and sorted(names) == sorted(params) else None
 

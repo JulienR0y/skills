@@ -86,18 +86,27 @@ def parse_fixture(block: str, file: str) -> dict:
             "unknown": sorted(yes.keys() - QUESTIONS.keys())}
 
 
-def read_fixtures(folder: Path = FIXTURES) -> list[dict]:
-    return [parse_fixture(block, path.name) for path in sorted(folder.glob("*.txt"))
-            for block in path.read_text(encoding="utf-8").split("\n### ")[1:]]
+def read_fixtures() -> list[dict]:
+    items = []
+    for path in sorted(FIXTURES.glob("*.txt")):
+        blocks = path.read_text(encoding="utf-8").split("\n### ")[1:]
+        items += [parse_fixture(block, path.name) for block in blocks]
+    return items
+
+
+def label_problems(item: dict) -> list[str]:
+    """Questions or kinds a fixture names that do not exist."""
+    wrong_kinds = {q: k for q, k in item["kinds"].items() if q in QUESTIONS and k not in QUESTIONS[q].kinds}
+    return ([f"{item['function']}: unknown question {q}" for q in item["unknown"]]
+            + [f"{item['function']}: {q} has no kind {k}" for q, k in wrong_kinds.items()])
 
 
 def fixture_problems(items: list[dict]) -> list[str]:
     """What makes a fixture unusable: bad labels, code that does not parse, or a function too short to be sent."""
-    problems = [f"{i['function']}: unknown question {q}" for i in items for q in i["unknown"]]
-    problems += [f"{i['function']}: {q} has no kind {k}" for i in items for q, k in i["kinds"].items()
-                 if q in QUESTIONS and k not in QUESTIONS[q].kinds]
-    problems += [f"{name}: defined {n} times" for name, n in Counter(i["function"] for i in items).items() if n > 1]
+    counts = Counter(i["function"] for i in items)
+    problems = [f"{name}: defined {n} times" for name, n in counts.items() if n > 1]
     for item in items:
+        problems += label_problems(item)
         try:
             tree = ast.parse(item["source"])
         except SyntaxError as exc:
@@ -111,8 +120,10 @@ def fixture_problems(items: list[dict]) -> list[str]:
 
 def label_counts(items: list[dict]) -> str:
     """One line per question: how many fixtures are labelled yes and no."""
-    yes = {q: sum(i["labels"][q] for i in items) for q in QUESTIONS}
-    return "\n".join(f"  {q:11} yes {n:3}  no {len(items) - n:3}" for q, n in yes.items())
+    yes = Counter()
+    for item in items:
+        yes.update(q for q, labelled in item["labels"].items() if labelled)
+    return "\n".join(f"  {q:11} yes {yes[q]:3}  no {len(items) - yes[q]:3}" for q in QUESTIONS)
 
 
 def check_fixtures() -> int:
@@ -198,10 +209,11 @@ def label(repo: str, rev: str, out: str) -> int:
 
 # ---- measuring ---------------------------------------------------------------------------------
 
-def wilson_low(right: int, n: int, z: float = 1.96) -> float | None:
+def wilson_low(right: int, n: int) -> float | None:
     """The 95% lower confidence bound on a precision of right/n."""
     if not n:
         return None
+    z = 1.96  # the normal quantile for a two-sided 95% interval
     p = right / n
     centre = p + z * z / (2 * n)
     spread = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
@@ -299,7 +311,9 @@ def run(extra: list[str]) -> int:
     if not jev_review.enabled():
         print("Configure a TypeSafe key first (see README), and do not set CLEAN_CODE_JEV=0.", file=sys.stderr)
         return 2
-    items = read_fixtures() + [i for name in extra for i in json.loads(Path(name).read_text(encoding="utf-8"))["items"]]
+    items = read_fixtures()
+    for name in extra:
+        items += json.loads(Path(name).read_text(encoding="utf-8"))["items"]
     cache = jev_review.AnswerCache()
     answers = ask_all(items, cache)
     if answers is None:

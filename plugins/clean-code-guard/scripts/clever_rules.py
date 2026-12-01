@@ -8,9 +8,9 @@ finding quotes the code it found.
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 
-from idiom_rules import COMPREHENSIONS, Idiom, call_name, produced_values, short
+from idiom_rules import COMPREHENSIONS, Idiom, call_name, produced_values, short, walk_all
 
 # Functional tools whose calls, nested in one another or fed a lambda, read as a puzzle: the builtins, and the
 # itertools and functools ones called through their module (`pool.map` or `series.map` is another method).
@@ -24,12 +24,6 @@ TAGS = dict.fromkeys(("dense_comprehension", "nested_comprehension", "comprehens
 # comprehension often reads fine (well under 90% of the samples were hard), and named lambdas (6) and chained
 # functional calls (3) were too few to prove 90%.
 NOTE_KINDS = {"nested_comprehension", "comprehension_ternary", "named_lambda", "chained_calls"}
-
-
-def walk_all(nodes: Iterable[ast.AST]) -> Iterator[ast.AST]:
-    """Every node below each of `nodes`, the nodes included."""
-    for node in nodes:
-        yield from ast.walk(node)
 
 
 def comprehensions_inside(node: ast.AST) -> list[ast.AST]:
