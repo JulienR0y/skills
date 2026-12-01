@@ -41,9 +41,9 @@ asks seven yes/no questions about what a syntax tree cannot judge:
 | `ocp` | it picks its behaviour case by case on a kind or type tag |
 | `dip` | it creates the services it depends on instead of receiving them |
 | `misleading` | its name or docstring says something its body does not do |
-| `structure` | its data sits in a structure that does not fit how it is used: a list searched in a loop, parallel lists, counting by hand, JSON or SQL built from strings, a dict used as a record |
-| `simpler` | it takes a longer path than Python needs: a hand-written builtin or library function, extra steps, a layer that only forwards |
-| `dead_logic` | some of its logic can never have an effect: a branch that cannot run, steps that undo each other, a check repeated, a result thrown away |
+| `structure` | its data sits in a structure that does not fit how it is used: a list searched in a loop, parallel lists, JSON, SQL or paths built from strings, a dict used as a record |
+| `simpler` | it takes a longer path than Python needs: a hand-written builtin, comprehension or library function (counting by hand instead of `Counter`), extra steps, a layer that only forwards |
+| `dead_logic` | some of its logic can never have an effect: a check whose answer is already settled (a branch that cannot run, a check repeated), or work thrown away, overwritten or undone |
 
 For `structure`, `simpler` and `dead_logic`, the same request asks Jev which kind of problem it is, so the finding
 names the specific fix, for example "`load_rows` keeps parallel lists in step by index (Jev 0.93). Keep one list of

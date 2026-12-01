@@ -137,11 +137,10 @@ def test_jev_finding_says_what_is_wrong_and_the_fix() -> None:
     unsure = {**sure, "structure_kind": {"choice": "parallel_lists", "confidence": 0.4}}
     texts = [jev_review.message(v) for answers in (sure, unsure)
              for v in jev_review.judge(jev_review.Candidate("f", 1, "NEW", None), FakeJevCache({"NEW": answers}), limits)]
+    general = jev_review.QUESTIONS["structure"].fix
     assert texts == ["`f` keeps parallel lists in step by index (Jev 0.93). Keep one list of records (a dataclass "
                      "or tuple per item) and loop over it.",
-                     "`f` keeps its data in a structure that does not fit how it is used (Jev 0.93). Use a set or a "
-                     "dict keyed by what you look up, one list of records instead of parallel lists, and Counter or "
-                     "defaultdict for tallies."]
+                     f"`f` keeps its data in a structure that does not fit how it is used (Jev 0.93). {general}"]
 
 
 def test_jev_general_questions_yield_to_specific_ones() -> None:
