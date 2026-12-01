@@ -241,7 +241,9 @@ where at least 15 functions reach it and at least 90% of them are right; a note 
 least 15 reach it and at least 80% are right; otherwise the question stays silent. With 15 hits all right, the 95%
 lower bound on precision (Wilson) is about 0.8; the old minimum of 5 hits only bounded it at 0.57. The held-out set then checks the
 choice: a problem threshold stays only if at least 5 held-out functions reach it and at least 90% of them are right,
-and a note threshold goes if at least 5 reach it and fewer than 80% are right.
+and a note threshold goes if at least 5 reach it and fewer than 80% are right. A problem threshold the held-out set
+does not confirm still informs: it becomes the note threshold when no note is left and its held-out precision
+clears 80%.
 
 `simpler` and `misleading` are measured, and reported, only where the more specific questions they yield to stay
 quiet: code with dead logic or the wrong container is also a longer path, and a broken docstring promise is usually
