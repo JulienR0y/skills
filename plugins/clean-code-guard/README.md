@@ -49,6 +49,21 @@ needed a second read, so that kind blocks. The others stay notes: a choice or an
 comprehension often reads fine, and named lambdas (6 hits) and chained calls (3) were too few to prove 90%
 precision.
 
+Layer 1 also reports machinery a change built for one case, from the file and the repository's other Python
+files:
+
+| Kind | Example | Message suggests |
+|---|---|---|
+| `single_implementation` | a new `class Store(ABC)` whose only subclass is `S3Store` | merge them into one class |
+| `unvaried_default` | `def fetch(url, timeout=30)` where no call passes `timeout` | drop the parameter and use the value |
+| `forwarder` | `def get_user(user_id): return repo.get_user(user_id)` | call `repo.get_user` directly |
+
+A second case anywhere in the repository keeps them quiet, a test included: a second subclass, a call that passes
+the parameter. So do a function nothing calls yet, a name defined twice, decorated functions, `main()`, and, for
+forwarders, methods, accessors without parameters, functions that set defaults and async adapters. They are notes:
+on the same 2,513 files, the 13 unvaried defaults found were all options nobody varied and the one forwarder left
+was real, but no kind reached the 15 hits a block needs.
+
 Layer 2 runs when you have a TypeSafe API key. It sends each new or changed function to TypeSafe's Jev model and
 asks seven yes/no questions about what a syntax tree cannot judge:
 
@@ -89,6 +104,7 @@ repository-wide search for re-implemented helpers runs only inside a repository.
 | `scripts/smell_rules.py` | The measurements behind layer 1. |
 | `scripts/idiom_rules.py` | Layer 1's long-path and dead-code patterns, each with the direct version. |
 | `scripts/clever_rules.py` | Layer 1's too-dense patterns: comprehensions, lambdas and chained calls that need a second read. |
+| `scripts/overbuilt_rules.py` | Layer 1's over-building patterns: an abstract base with one subclass, a default no call passes, a forwarder. |
 | `scripts/jev_review.py` | Layer 2: asks Jev, caches its answers and decides notes and problems. On when a TypeSafe key is configured. |
 | `scripts/jev_questions.py` | The Jev questions, their kinds and the fix each finding gives. |
 | `scripts/jev_key.py` | Finds the TypeSafe key: `TYPESAFE_API_KEY`, or a secret in AWS Secrets Manager. |

@@ -29,6 +29,7 @@ from pathlib import Path
 import clever_rules
 import idiom_rules
 import jev_review
+import overbuilt_rules
 from smell_rules import (LIMIT, Func, Scopes, classes, functions, git_root, is_test_path,
                          line_smells, literal_compares, oversized, parse, parse_functions, repo_index,
                          same_code, shapes, windows)
@@ -320,8 +321,13 @@ class Review:
         self.report_added(line_findings(self.old_tree, self.is_test), line_findings(self.new_tree, self.is_test))
 
     def review_idioms(self) -> None:
-        """Code that takes a long path where Python has a direct one; each message names the direct one."""
+        """Code that takes a long path, reads in more than one pass, or builds machinery for one case; each message
+        names the direct version."""
         self.report_added(idiom_findings(self.old_tree), idiom_findings(self.new_tree))
+        for found in overbuilt_rules.overbuilt(self.new_tree, self.old_tree, self.rel, self.history.root, self.is_test):
+            if not self.in_reused(found.line):
+                self.add(found.line, found.kind, overbuilt_rules.TAGS[found.kind], found.text,
+                         note=found.kind in overbuilt_rules.NOTE_KINDS)
 
     def report_added(self, old: list[LineFinding], new: list[LineFinding]) -> None:
         """Report what a change added: in each function, every instance of a kind beyond its earlier count,
