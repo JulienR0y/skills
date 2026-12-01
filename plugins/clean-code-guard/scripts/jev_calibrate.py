@@ -22,7 +22,8 @@ Thresholds are chosen on every fixture file except the HOLDOUTS, whose labels we
 for them was seen. The held-out functions then check the choice, each question only on the held-out files written
 under its current meaning: a block threshold stays only when at least
 HOLDOUT_MIN_HITS held-out functions reach it and at least BLOCK_PRECISION of them are right; a note threshold
-goes when at least HOLDOUT_MIN_HITS reach it and fewer than NOTE_PRECISION are right.
+goes when at least HOLDOUT_MIN_HITS reach it and fewer than NOTE_PRECISION are right. A block threshold that is
+not confirmed becomes the note threshold when no note is left and its held-out precision clears NOTE_PRECISION.
 MIN_HITS is 15: with 15 hits all right, the 95% Wilson lower bound on precision is about 0.80 (0.796), while 5
 hits all right (the old minimum) only bound it at 0.57.
 
@@ -254,19 +255,27 @@ def labelled_for(item: dict, question: str) -> bool:
     return question not in HOLDOUTS.get(item.get("file"), frozenset())
 
 
+def below(row: dict | None, precision: float) -> bool:
+    """Enough held-out hits to tell, and fewer than `precision` of them right."""
+    return row is not None and row["hits"] >= HOLDOUT_MIN_HITS and row["precision"] < precision
+
+
 def confirm(items: list[dict], answers: list[dict], gates: dict[str, dict]) -> dict[str, dict]:
-    """The gates checked on held-out functions: a block must be confirmed, a note must not be refuted."""
+    """The gates checked on held-out functions: a block must be confirmed, a note must not be refuted. A block the
+    held-out functions do not confirm still informs: it becomes the note threshold when the note is gone and the
+    held-out precision there clears the note bar."""
     report = {}
     for q, gate in gates.items():
         rows = [(a[q], i["labels"][q]) for i, a in zip(items, answers)
                 if q in a and labelled_for(i, q) and not yields_here(a, q, gates)]
         table = precision_table(rows)
         seen = {level: table[str(gate[level])] for level in ("note", "block") if gate[level] is not None}
-        confirmed = "block" in seen and seen["block"]["hits"] >= HOLDOUT_MIN_HITS \
-            and seen["block"]["precision"] >= BLOCK_PRECISION
-        refuted = "note" in seen and seen["note"]["hits"] >= HOLDOUT_MIN_HITS and seen["note"]["precision"] < NOTE_PRECISION
-        report[q] = {"checked": seen, "gate": {"note": None if refuted else gate["note"],
-                                               "block": gate["block"] if confirmed else None}}
+        block = seen.get("block")
+        confirmed = block is not None and block["hits"] >= HOLDOUT_MIN_HITS and block["precision"] >= BLOCK_PRECISION
+        note = None if below(seen.get("note"), NOTE_PRECISION) else gate["note"]
+        if note is None and block is not None and not confirmed and not below(block, NOTE_PRECISION):
+            note = gate["block"]
+        report[q] = {"checked": seen, "gate": {"note": note, "block": gate["block"] if confirmed else None}}
     return report
 
 

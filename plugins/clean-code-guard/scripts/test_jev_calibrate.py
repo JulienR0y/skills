@@ -43,6 +43,8 @@ def test_held_out_functions_confirm_or_demote_a_gate() -> None:
     assert demoted == {"note": 0.5, "block": None}  # 7 of 8 right: below the block bar, above the note bar
     too_few = jev_calibrate.confirm(*zip(*right[:3]), gates)["ocp"]["gate"]
     assert too_few["block"] is None  # three hits cannot confirm a block
+    noisy = right + wrong + [(item({}), {"ocp": 0.6})] * 2  # 7 of 10 right at the note, 7 of 8 at the block
+    assert jev_calibrate.confirm(*zip(*noisy), gates)["ocp"]["gate"] == {"note": 0.8, "block": None}  # still informs
     stale = {**item({}), "file": "holdout.txt"}
     jev_calibrate.HOLDOUTS["holdout.txt"] |= {"ocp"}
     try:  # a label written under an earlier meaning of the question neither confirms nor refutes
