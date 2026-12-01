@@ -7,6 +7,23 @@ so a small fix in a large old file is judged only on the fix.
 It works in Claude Code and in VS Code with GitHub Copilot. For other languages, the skill gives the agent the same
 rules to follow by hand.
 
+## What good code means
+
+Every check serves one definition:
+
+- The main smell in agent code is over-building: a Strategy, factory, base class, option or setting that nobody
+  needs yet.
+- Simple wins over SOLID. No abstraction, injected dependency, handler table or base class until a second real case
+  exists: the rule of two. An abstraction for one case is itself a smell. SOLID serves readability; it is not a goal.
+- Simple means a teammate reads it in one pass, not the fewest lines. A three-line loop beats a dense or nested
+  comprehension. No clever chaining, and no lambda where a name would do.
+- Data-structure smells (a dict or tuple used as a record, a list searched where a set fits, a status kept as a
+  string) count only when they repeat or cross a function boundary. A local one-off is fine.
+- A finding blocks only where it has proved at least 90% precision; below that it is a note. A wrong block pushes
+  agents into over-building.
+
+So no fix the checker gives adds an abstraction for one case.
+
 ## What it checks
 
 The checker has two layers.
