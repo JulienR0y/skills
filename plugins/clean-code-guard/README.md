@@ -34,6 +34,21 @@ These patterns are decidable from the syntax tree, so they are problems, not not
 when it stays readable in one pass: when the comprehension would hold another comprehension, a conditional
 expression or an `and`/`or` condition, the loop stays.
 
+Layer 1 also reports code packed too densely to read in one pass:
+
+| Kind | Example | Message suggests | Severity |
+|---|---|---|---|
+| `dense_comprehension` | `[c for row in grid for c in row]` | write the loops out | problem |
+| `nested_comprehension` | `{k: sum(r[k] for r in rows) for k in keys}` | name the inner part, or write the outer loop out | note |
+| `comprehension_ternary` | `[x if x > 0 else 0 for x in xs]` | name the choice in a small function | note |
+| `named_lambda` | `key = lambda p: p.name` | `def key(p):` | note |
+| `chained_calls` | `list(map(lambda u: u.name, users))`, `chain.from_iterable(map(f, xs))` | a comprehension or a loop with named steps | note |
+
+On 2,513 files of local repositories, every one of 25 sampled comprehensions with two `for` clauses (102 in all)
+needed a second read, so that kind blocks. The others stay notes: a choice or an inner `sum()` inside a
+comprehension often reads fine, and named lambdas (6 hits) and chained calls (3) were too few to prove 90%
+precision.
+
 Layer 2 runs when you have a TypeSafe API key. It sends each new or changed function to TypeSafe's Jev model and
 asks seven yes/no questions about what a syntax tree cannot judge:
 
@@ -73,6 +88,7 @@ repository-wide search for re-implemented helpers runs only inside a repository.
 | `scripts/code_smells.py` | The checker: hook mode, `--diff` mode, file mode and `--self-test`. |
 | `scripts/smell_rules.py` | The measurements behind layer 1. |
 | `scripts/idiom_rules.py` | Layer 1's long-path and dead-code patterns, each with the direct version. |
+| `scripts/clever_rules.py` | Layer 1's too-dense patterns: comprehensions, lambdas and chained calls that need a second read. |
 | `scripts/jev_review.py` | Layer 2: asks Jev, caches its answers and decides notes and problems. On when a TypeSafe key is configured. |
 | `scripts/jev_questions.py` | The Jev questions, their kinds and the fix each finding gives. |
 | `scripts/jev_key.py` | Finds the TypeSafe key: `TYPESAFE_API_KEY`, or a secret in AWS Secrets Manager. |

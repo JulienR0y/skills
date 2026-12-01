@@ -4,15 +4,15 @@ from __future__ import annotations
 import ast
 
 from code_smells import check
-from idiom_rules import idioms
+from idiom_rules import DETECTORS, idioms
 
 
-def found(source: str) -> list[tuple[str, str]]:
-    return [(i.kind, i.text) for i in idioms(ast.parse(source))]
+def found(source: str, detectors: tuple = DETECTORS) -> list[tuple[str, str]]:
+    return [(i.kind, i.text) for i in idioms(ast.parse(source), detectors)]
 
 
-def kinds(source: str) -> list[str]:
-    return [kind for kind, _ in found(source)]
+def kinds(source: str, detectors: tuple = DETECTORS) -> list[str]:
+    return [kind for kind, _ in found(source, detectors)]
 
 
 def test_range_len_loops_that_only_index() -> None:

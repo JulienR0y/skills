@@ -26,9 +26,9 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+import clever_rules
+import idiom_rules
 import jev_review
-from idiom_rules import TAGS as IDIOM_TAGS
-from idiom_rules import idioms
 from smell_rules import (LIMIT, Func, Scopes, classes, functions, git_root, is_test_path,
                          line_smells, literal_compares, oversized, parse, parse_functions, repo_index,
                          same_code, shapes, windows)
@@ -78,6 +78,7 @@ class LineFinding:
     line: int
     tag: str
     text: str
+    note: bool = False  # informs without blocking: the pattern is not precise enough to block
 
 
 def line_findings(tree: ast.Module | None, is_test: bool) -> list[LineFinding]:
@@ -86,8 +87,15 @@ def line_findings(tree: ast.Module | None, is_test: bool) -> list[LineFinding]:
     return [LineFinding(kind, line, *LINE_SMELLS[kind]) for kind, lines in line_smells(tree, is_test).items() for line in lines]
 
 
+IDIOM_DETECTORS = idiom_rules.DETECTORS + clever_rules.DETECTORS
+IDIOM_TAGS = {**idiom_rules.TAGS, **clever_rules.TAGS}
+
+
 def idiom_findings(tree: ast.Module | None) -> list[LineFinding]:
-    return [] if tree is None else [LineFinding(i.kind, i.line, IDIOM_TAGS[i.kind], i.text) for i in idioms(tree)]
+    if tree is None:
+        return []
+    found = idiom_rules.idioms(tree, IDIOM_DETECTORS)
+    return [LineFinding(i.kind, i.line, IDIOM_TAGS[i.kind], i.text, i.kind in clever_rules.NOTE_KINDS) for i in found]
 
 
 @dataclass(frozen=True)
@@ -328,7 +336,7 @@ class Review:
             if scope in self.history.reused or added <= 0:
                 continue
             for f in sorted(found, key=lambda f: (self.new_text[f.line - 1] in self.old_line_set, -f.line))[:added]:
-                self.add(f.line, f.kind, f.tag, f.text)
+                self.add(f.line, f.kind, f.tag, f.text, note=f.note)
 
     @staticmethod
     def source_of(text: list[str], f: Func) -> str:
