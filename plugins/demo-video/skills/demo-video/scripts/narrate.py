@@ -496,6 +496,11 @@ def download_kokoro():
     return dest
 
 
+def is_line_tight(line: CaptionLine) -> bool:
+    """True when estimated speaking time materially exceeds the caption's window (>8% over)."""
+    return line.estimated_s > line.window_s * 1.08
+
+
 def main():
     configure_utf8()
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -518,7 +523,7 @@ def main():
     if args.cmd == "lines":
         say = dict((timeline.get("voice") or {}).get("say") or {})
         for ln in extract_lines(timeline, say):
-            flag = " [TIGHT]" if ln.estimated_s > ln.window_s else ""
+            flag = " [TIGHT]" if is_line_tight(ln) else ""
             print(f"{ln.index:2d}  {ln.start_s:6.1f}..{ln.end_s:6.1f}s ({ln.window_s:4.1f}s, est {ln.estimated_s:4.1f}s){flag}  {ln.spoken}")
         return
     cfg = resolve_voice_config(timeline, args.engine, args.speaker)

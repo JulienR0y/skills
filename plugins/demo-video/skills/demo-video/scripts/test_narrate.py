@@ -17,6 +17,7 @@ from narrate import (
     VoiceConfig,
     extract_lines,
     fit_audio_to_window,
+    is_line_tight,
     make_speaker,
     narrate_work,
     resolve_voice_config,
@@ -75,6 +76,9 @@ def test_extract_lines_applies_pronunciations_and_windows(tmp_path):
     assert lines[0].spoken == "Open git hub now."
     assert lines[0].start_s == pytest.approx(0.2)
     assert lines[0].window_s == pytest.approx(1.28, abs=0.05)
+    assert is_line_tight(lines[0]) is True
+    relaxed = type(lines[0])(1, 0.0, 3.2, "Short", "Short", 3.3)
+    assert is_line_tight(relaxed) is False
 
 
 def test_trim_silence_and_fit_audio_to_window():
