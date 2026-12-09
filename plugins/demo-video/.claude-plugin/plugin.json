@@ -1,7 +1,7 @@
 {
   "name": "demo-video",
-  "version": "0.2.0",
-  "description": "Film product-style demo videos of real software with an agent at the controls: storyboard, screen recording, an operator agent, and an edit with zooms, callouts, captions, time-lapses and blurs.",
+  "version": "0.3.0",
+  "description": "Film product-style demo videos of real software: headless Playwright + CDP web-story recording (1080p60 with chapter bar, captions, auto-placed labels, numeric checks and optional TTS narration) or desktop screen capture + EDL editing.",
   "author": { "name": "Julien Roy" },
-  "keywords": ["demo", "video", "screencast", "screen-recording", "computer-use", "ffmpeg"]
+  "keywords": ["demo", "video", "screencast", "screen-recording", "playwright", "computer-use", "ffmpeg", "tts"]
 }

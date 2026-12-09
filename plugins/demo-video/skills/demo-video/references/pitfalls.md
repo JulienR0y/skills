@@ -101,8 +101,31 @@ with `/` into paths (`/help` becomes `C:/Program Files/Git/help`): use PowerShel
 
 ## File chooser dialogs
 
-A native file chooser cannot be driven by browser tools. Set the files on the page's file input with the tool's
-upload action, and say in the notes that the dialog is not shown.
+A native file chooser cannot be driven by browser tools. In web-story mode, use `await d.upload(file_input, {'name': 'file.docx', 'mimeType': ..., 'buffer': b'...'}, point_at=browse_btn, step='Attach file')` so the pointer glides to the button while Playwright injects an in-memory file directly into the `<input type="file">`. In desktop Playwright MCP mode, use the tool's upload action and note in the delivery notes that the OS picker is omitted.
+
+## Scrollable modals and drawers (`elementFromPoint` failure)
+
+In web-story mode, `d.click()` checks `document.elementFromPoint` at the target's center and fails fast if a control inside a tall modal (such as an MUI dialog) is scrolled below the modal's fold. Always call `await d.reveal(locator)` right before `d.click()` or `d.mark()` inside scrollable containers — it smoothly scrolls the inner container first and only scrolls the outer page if still clipped. Run `--quick` first to catch these in 15–30 seconds before a full take.
+
+## Mark labels overlapping dense UI headers
+
+`story_render.py --check` scores every candidate label position by Laplacian edge density and automatically moves unpinned labels to the cleanest open side. On a dense top bar where every side has UI edges (>6%), `--check` flags a warning — move the label explicitly to an open side with `place='right', pin=True` (or `place='left', pin=True`) and re-run `--check` until it prints 0 warnings.
+
+## Windows console encoding (`cp1252`)
+
+Windows shells default to `cp1252`, which crashes Python scripts that print non-ASCII symbols (`×`, `·`, `—`, or CJK characters). All scripts in this skill call `media.configure_utf8()` at startup; if you wrap them from another script or invoke external Python tools, set `$env:PYTHONUTF8 = "1"` or pass `python -X utf8`.
+
+## Bundled FFmpeg and FFmpeg 7+ options
+
+All scripts use `imageio-ffmpeg`'s bundled binary through `uv` — you do not need to install FFmpeg via WinGet, add it to `PATH`, or install `ffprobe` or OpenCV separately. If you run custom FFmpeg commands against FFmpeg 7+, note that `-vsync 0` was removed in favor of `-fps_mode passthrough`.
+
+## Players rejecting audio-less MP4s or washed-out colors
+
+Some presentation decks, chat apps, and editors mishandle MP4s with no audio track or untagged RGB-to-YUV color matrices. Both `render.py` and `story_render.py` tag `bt709` color metadata and mux a silent stereo AAC track by default (replaced cleanly when `narrate.py` adds voice narration).
+
+## Leftover throwaway dev servers
+
+`web_record.py` checks `is_port_listening(PORT)` before starting `launch()` and terminates the entire child process tree (`taskkill /F /T` on Windows, `killpg` on POSIX) in its `finally` block. Never stop a port another process already owns — pick another `PORT` in your story file instead.
 
 ## GIF size
 

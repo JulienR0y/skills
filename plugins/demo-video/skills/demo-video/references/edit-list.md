@@ -68,9 +68,13 @@ An edit list is a JSON file: a few settings and a list of shots, played in order
 
 ## Tips
 
+- Run `render.py edl.json --check` before encoding to catch out-of-range cuts, missing glyphs, short callouts (<0.8s),
+  and clipped or busy-background callouts.
 - Shot times come from `mark.py --take` and contact sheets; render one shot with `--only N` and look at it before
   doing the rest.
 - To find a callout's `to` point or a `zoom` rect, take a still of the take (`frames.py take.mp4 12.5 --out t`) and
   read the coordinates off it.
+- `render.py` renders overlays at 2× supersampling, tags BT.709 color, adds a silent AAC audio track for player
+  compatibility, and verifies exact-frame PSNR after encoding (pass `--skip-verify` only for quick drafts).
 - `render.py` prints each shot's start time in the output. Use those for stills and for the timestamps in the notes.
 - An `.mkv` output is lossless RGB (`libx264rgb`), a clean source for a GIF.
