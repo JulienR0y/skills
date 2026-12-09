@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from subprocess import PIPE, Popen, run
 
-from media import FFMPEG
+from media import FFMPEG, configure_utf8
 
 try:
     from pynput import mouse as pynput_mouse
@@ -286,6 +286,7 @@ def record(out, target, fps, stop_file):
 
 
 def main():
+    configure_utf8()
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out")
     ap.add_argument("--window", help="text in the title of the window to record (Windows)")

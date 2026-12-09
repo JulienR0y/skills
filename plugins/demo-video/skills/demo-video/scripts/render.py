@@ -22,8 +22,20 @@ from numpy.lib.stride_tricks import sliding_window_view
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from deglow import Deglow
-from media import FFMPEG, probe_size
+from media import (
+    BT709_ARGS,
+    FFMPEG,
+    ExpectedVideo,
+    configure_utf8,
+    duration,
+    grab,
+    laplacian_edge_density,
+    probe_size,
+    sample_frame_indices,
+    verify_mp4,
+)
 from sidecar import start_time
+from text_timing import missing_glyphs
 
 FONTS = {
     "regular": ["C:/Windows/Fonts/segoeui.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf",
@@ -144,13 +156,21 @@ def rounded(layer, rect, radius, fill=None, outline=None, width=1):
     ImageDraw.Draw(layer).rounded_rectangle(rect, radius, fill=fill, outline=outline, width=width)
 
 
+def callout_size(style, c):
+    """(width, height) in style pixels for a callout card."""
+    px, title, sub = style.px, c["text"], c.get("sub", "")
+    ft, fs = style.bold_font(27), style.regular_font(21)
+    w = int(max(ft.getlength(title), fs.getlength(sub) if sub else 0)) + px(48)
+    h = px(62) + (px(32) if sub else 0)
+    return w, h
+
+
 def draw_callout(layer, style, c, alpha, to_point=None):
     """A dark card with a bold title, an optional subtitle and an optional pointer line to `to_point`."""
     px, title, sub = style.px, c["text"], c.get("sub", "")
     d = ImageDraw.Draw(layer)
     ft, fs = style.bold_font(27), style.regular_font(21)
-    w = int(max(d.textlength(title, font=ft), d.textlength(sub, font=fs) if sub else 0)) + px(48)
-    h = px(62) + (px(32) if sub else 0)
+    w, h = callout_size(style, c)
     x, y = c["box"]
     a = int(255 * alpha)
     if to_point:
@@ -321,33 +341,50 @@ class ShotRenderer:
                                           outline=self.style.accent + (int(230 * (1 - rip / 0.45)),))
         layer.alpha_composite(cursor_sprite(int(24 * min(max(scale, 0.83), 2.2))), (int(ox) - 2, int(oy) - 2))
 
-    def draw_texts(self, layer, crop, local, s):
+    def draw_texts(self, layer, crop, local, s, scale=1):
         """Callouts, the step caption and the elapsed-time counter."""
         for c in self.shot.get("callouts", []):
             t0, t1 = c.get("t", [0.3, self.dur - 0.2])
             a = fade_alpha(local, t0, t1)
             if a > 0:
-                draw_callout(layer, self.style, c, a, self.to_output(c["to"], crop) if "to" in c else None)
+                scaled = {**c, "box": [c["box"][0] * scale, c["box"][1] * scale]}
+                draw_callout(layer, self.style, scaled, a, self.to_output(c["to"], crop) if "to" in c else None)
         if self.shot.get("caption"):
             draw_caption(layer, self.style, self.shot["caption"], self.shot.get("caption_bottom", False))
         if self.shot.get("counter") and self.take_start is not None:
             text = elapsed_text(self.shot["counter"], self.take_start + s - self.shot["counter_zero"])
-            box = self.shot.get("counter_box", [self.style.w - self.style.px(520), self.style.px(28)])
+            raw_box = self.shot.get("counter_box")
+            box = [raw_box[0] * scale, raw_box[1] * scale] if raw_box else [self.style.w - self.style.px(520), self.style.px(28)]
             draw_callout(layer, self.style, {"text": text, "box": box}, 1.0)
 
     def compose(self, frame, s, local):
         """The output frame for source frame `frame` at take time s, `local` seconds into the shot."""
         crop = self.crop_at(local)
         img = self.hide(frame, s).resize((self.style.w, self.style.h), Image.LANCZOS, box=tuple(crop)).convert("RGBA")
-        layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
-        if "spot" in self.shot:
-            layer = self.draw_spot(layer, crop, local)
-        if self.cursor and not (self.shot.get("no_cursor") or self.shot.get("title")):
-            self.draw_cursor(layer, crop, s)
-        self.draw_texts(layer, crop, local, s)
-        if self.shot.get("title"):
-            layer = draw_title(layer, self.style, self.shot["title"], 1.0)  # in and out come from the shots' fades
+        hi = Style(
+            w=self.style.w * 2, h=self.style.h * 2, fps=self.style.fps,
+            accent=self.style.accent, ink=self.style.ink,
+            regular=self.style.regular, bold=self.style.bold,
+        )
+        layer = self._compose_overlay(hi, crop, s, local).reduce(2)
         return Image.alpha_composite(img, layer).convert("RGB")
+
+    def _compose_overlay(self, hi, crop, s, local):
+        """Draw all vector overlays at 2x resolution for crisp antialiased edges."""
+        saved_style = self.style
+        self.style = hi
+        try:
+            layer = Image.new("RGBA", (hi.w, hi.h), (0, 0, 0, 0))
+            if "spot" in self.shot:
+                layer = self.draw_spot(layer, crop, local)
+            if self.cursor and not (self.shot.get("no_cursor") or self.shot.get("title")):
+                self.draw_cursor(layer, crop, s)
+            self.draw_texts(layer, crop, local, s, scale=2)
+            if self.shot.get("title"):
+                layer = draw_title(layer, hi, self.shot["title"], 1.0)
+            return layer
+        finally:
+            self.style = saved_style
 
 
 # ---------------------------------------------------------------- decoding and encoding
@@ -378,12 +415,20 @@ def source_frames(take, shot, fps):
         yield t_in + k / fps * speed, last
 
 
-def encoder(out, style):
-    lossless = ["-c:v", "libx264rgb", "-qp", "0", "-preset", "ultrafast"]
-    delivery = ["-c:v", "libx264", "-preset", "slow", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
-    return subprocess.Popen([FFMPEG, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
-                             "-s", f"{style.w}x{style.h}", "-r", str(style.fps), "-i", "-",
-                             *(lossless if str(out).endswith(".mkv") else delivery), str(out)], stdin=subprocess.PIPE)
+def encoder(out, style, duration_s):
+    base = [FFMPEG, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
+            "-s", f"{style.w}x{style.h}", "-r", str(style.fps), "-i", "-"]
+    if str(out).endswith(".mkv"):
+        cmd = [*base, "-c:v", "libx264rgb", "-qp", "0", "-preset", "ultrafast", str(out)]
+        return subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    cmd = [
+        *base,
+        "-f", "lavfi", "-t", f"{max(0.1, duration_s):.3f}", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+        "-map", "0:v", "-map", "1:a", *BT709_ARGS,
+        "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+        "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", str(out),
+    ]
+    return subprocess.Popen(cmd, stdin=subprocess.PIPE)
 
 
 # ---------------------------------------------------------------- edit list
@@ -422,13 +467,80 @@ class Takes:
         return Image.fromarray(self.deglow(frame) if self.deglow else frame)
 
 
-def render_video(edl, out, only=None):
-    """Renders the edit list to `out`; prints where each shot starts. Returns the number of frames written."""
-    style, takes = make_style(edl), Takes(edl)
-    enc, prev, total = encoder(out, style), None, 0
+def _check_callouts(idx, shot, style, base_rgb):
+    issues = []
+    dur = shot_duration(shot)
+    for c in shot.get("callouts", []):
+        t0, t1 = c.get("t", [0.3, dur - 0.2])
+        if t1 - t0 < 0.8:
+            issues.append(f"shot {idx}: callout '{c['text']}' shown for only {t1 - t0:.2f}s (< 0.8s)")
+        cw, ch = callout_size(style, c)
+        x, y = c["box"]
+        if x < 0 or y < 0 or x + cw > style.w or y + ch > style.h:
+            issues.append(f"shot {idx}: callout '{c['text']}' clips outside {style.w}x{style.h} frame")
+        elif base_rgb is not None and not shot.get("title"):
+            patch_rgb = base_rgb[max(0, int(y)):min(style.h, int(y + ch)), max(0, int(x)):min(style.w, int(x + cw))]
+            density = laplacian_edge_density(patch_rgb)
+            if density > 0.14:
+                issues.append(f"shot {idx}: callout '{c['text']}' overlaps busy page content ({density:.0%} edges)")
+    return issues
+
+
+def _shot_texts(shot):
+    texts = [shot.get("caption", "")]
+    texts.extend(shot.get("title") or [])
+    for c in shot.get("callouts", []):
+        texts.append(c.get("text", ""))
+        texts.append(c.get("sub", ""))
+    return "".join(texts)
+
+
+def check_edl(edl):
+    """Numeric pre-render checks for an EDL: source bounds, glyph coverage, callout bounds/overlap and durations."""
+    issues = []
+    if not edl.get("shots"):
+        return ["edl has no shots"]
+    style = make_style(edl)
+    glyph_font = style.bold_font(27)
     for i, shot in enumerate(edl["shots"]):
-        if only is not None and i != only:
+        take = shot.get("source", edl.get("source"))
+        if not take or not Path(take).exists():
+            issues.append(f"shot {i}: source file missing ({take})")
             continue
+        take_dur = duration(take)
+        dur = shot_duration(shot)
+        if dur <= 0:
+            issues.append(f"shot {i}: non-positive duration ({dur:.2f}s)")
+        if shot["in"] < 0 or shot["out"] < shot["in"] or shot["out"] > take_dur + 0.1:
+            issues.append(f"shot {i}: range [{shot['in']}, {shot['out']}] outside take duration {take_dur:.2f}s")
+        bad_glyphs = missing_glyphs(_shot_texts(shot), glyph_font)
+        if bad_glyphs:
+            issues.append(f"shot {i}: font is missing glyphs: {''.join(bad_glyphs)}")
+        base_rgb = None
+        if shot.get("callouts") and not shot.get("title") and 0 <= shot["in"] <= take_dur:
+            mid = min(take_dur - 0.05, (shot["in"] + shot["out"]) / 2)
+            shot_renderer = ShotRenderer(shot, style, None, take)
+            raw_img = Image.fromarray(grab(take, max(0.0, mid)))
+            crop = shot_renderer.crop_at(dur / 2)
+            base_rgb = np.asarray(raw_img.resize((style.w, style.h), Image.LANCZOS, box=tuple(crop)))
+        issues.extend(_check_callouts(i, shot, style, base_rgb))
+    return issues
+
+
+def _selected_shots(edl, only):
+    return [(i, s) for i, s in enumerate(edl["shots"]) if only is None or i == only]
+
+
+def _render_video_with_samples(edl, out, only=None, sample_count=0):
+    """Render `edl` to `out`, optionally capturing exact drawn RGB arrays at evenly spaced sample indices."""
+    style, takes = make_style(edl), Takes(edl)
+    chosen = _selected_shots(edl, only)
+    expected_frames = sum(max(1, round(shot_duration(s) * style.fps)) for _, s in chosen)
+    want = set(sample_frame_indices(expected_frames, sample_count))
+    captured = {}
+    total_dur = sum(shot_duration(s) for _, s in chosen)
+    enc, prev, total = encoder(out, style, total_dur), None, 0
+    for i, shot in chosen:
         take = shot.get("source", edl.get("source"))
         shots = ShotRenderer(shot, style, takes.cursor(shot, take), take)
         print(f"shot {i:2d} at {total / style.fps:6.1f} s  {shot.get('caption') or shot.get('title', [''])[0]}")
@@ -437,22 +549,62 @@ def render_video(edl, out, only=None):
             img = shots.compose(takes.clean(frame), s, k / style.fps)
             if prev is not None and k < fade_n:
                 img = Image.blend(prev, img, ease((k + 1) / (fade_n + 1)))
+            if total in want:
+                captured[total] = np.asarray(img)
             enc.stdin.write(img.tobytes())
             last, total = img, total + 1
         prev = last
     enc.stdin.close()
-    enc.wait()
+    code = enc.wait()
+    if code:
+        raise RuntimeError(f"ffmpeg exited with code {code}")
     print(f"{out}: {total} frames, {total / style.fps:.1f} s, {style.w}x{style.h}")
+    return total, style, captured
+
+
+def render_video(edl, out, only=None):
+    """Renders the edit list to `out`; prints where each shot starts. Returns the number of frames written."""
+    total, _, _ = _render_video_with_samples(edl, out, only=only, sample_count=0)
     return total
 
 
+def render_and_verify(edl, out, only=None, samples=8):
+    """Render `edl` to `out` and verify the encoded MP4 metadata and sampled frame PSNR."""
+    total, style, captured = _render_video_with_samples(edl, out, only=only, sample_count=samples)
+    expected = ExpectedVideo(width=style.w, height=style.h, fps=float(style.fps), frames=total, samples=samples)
+    return total, verify_mp4(out, expected, lambda idx: captured[idx])
+
+
 def main():
+    configure_utf8()
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("edl")
-    ap.add_argument("out")
+    ap.add_argument("out", nargs="?")
     ap.add_argument("--only", type=int, help="render shot N alone, to check it")
+    ap.add_argument("--check", action="store_true", help="run numeric pre-render checks on the edit list and exit")
+    ap.add_argument("--skip-verify", action="store_true", help="skip post-render MP4 readback check")
     args = ap.parse_args()
-    render_video(load_edl(args.edl), args.out, args.only)
+    edl = load_edl(args.edl)
+    issues = check_edl(edl)
+    for issue in issues:
+        print(f"WARNING: {issue}")
+    if args.check:
+        print(f"check complete: {len(issues)} warning(s)")
+        return
+    if not args.out:
+        ap.error("out is required unless --check is passed")
+    if args.skip_verify or str(args.out).endswith(".mkv"):
+        render_video(edl, args.out, args.only)
+        return
+    _, report = render_and_verify(edl, args.out, args.only)
+    print(json.dumps({
+        "codec": report.info.codec, "pix_fmt": report.info.pix_fmt,
+        "size": [report.info.width, report.info.height], "frames": report.frame_count,
+        "audio": report.info.audio_codec, "psnr_db": {"min": report.min_psnr_db, "median": report.median_psnr_db},
+        "issues": list(report.issues),
+    }))
+    for issue in report.issues:
+        print(f"WARNING: {issue}")
 
 
 if __name__ == "__main__":

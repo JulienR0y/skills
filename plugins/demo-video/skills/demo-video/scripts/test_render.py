@@ -12,8 +12,8 @@ import numpy as np
 from deglow import Deglow, edge_strength, fit_alpha, fit_colour
 from mark import locate, presses
 from record import CoverWatch
-from media import FFMPEG, duration, probe_size
-from render import Cursor, Style, elapsed_text, load_edl, render_video
+from media import FFMPEG, duration, probe_size, probe_video
+from render import Cursor, Style, check_edl, elapsed_text, load_edl, render_and_verify
 
 
 def make_take(folder, seconds=4, size="640x384"):
@@ -48,11 +48,32 @@ def test_render_writes_every_frame(tmp_path):
     take = make_take(tmp_path)
     edl_path = tmp_path / "edl.json"
     edl_path.write_text(json.dumps(edit_list(take)))
+    edl = load_edl(edl_path)
     out = tmp_path / "out.mp4"
-    frames = render_video(load_edl(edl_path), out)
+    frames, report = render_and_verify(edl, out, samples=6)
     assert frames == 30 + 9 + 45 + 15
     assert probe_size(out) == (480, 288)
     assert abs(duration(out) - 3.3) < 0.1
+    info = probe_video(out)
+    assert info.audio_codec == "aac"
+    assert report.issues == ()
+    assert report.min_psnr_db >= 25.0
+
+
+def test_check_edl_catches_out_of_bounds_and_clipped_callouts(tmp_path):
+    take = make_take(tmp_path, seconds=2)
+    bad = {
+        "source": str(take), "out": [480, 288],
+        "shots": [
+            {"in": 0.0, "out": 5.0, "dur": 1.0, "callouts": [
+                {"text": "Clipped", "box": [440, 260], "t": [0.1, 0.4]},
+            ]},
+        ],
+    }
+    issues = check_edl(bad)
+    assert any("outside take duration" in msg for msg in issues)
+    assert any("clips outside" in msg for msg in issues)
+    assert any("< 0.8s" in msg for msg in issues)
 
 
 def test_cursor_glides_into_a_far_move_and_lands_on_time():

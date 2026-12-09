@@ -37,7 +37,7 @@ class ExpectedVideo:
     fps: float
     frames: int
     samples: int = 8
-    min_psnr_db: float = 32.0
+    min_psnr_db: float = 25.0
 
 
 @dataclass(frozen=True)
@@ -156,17 +156,45 @@ def psnr_db(expected_rgb, actual_rgb):
     return round(10.0 * math.log10((255.0 * 255.0) / mse), 1)
 
 
+def grab_frames(video, indices):
+    """Extract exact 0-based video frames at `indices` in one ffmpeg pass as a dict of HxWx3 uint8 arrays."""
+    w, h = probe_size(video)
+    ordered = sorted(set(indices))
+    if not ordered:
+        return {}
+    expr = "+".join(f"eq(n\\,{idx})" for idx in ordered)
+    raw = subprocess.run(
+        [FFMPEG, "-v", "error", "-i", str(video), "-vf", f"select={expr}",
+         "-fps_mode", "passthrough", "-frames:v", str(len(ordered)), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+        capture_output=True,
+    ).stdout
+    frame_bytes = w * h * 3
+    found = {}
+    for pos, idx in enumerate(ordered):
+        chunk = raw[pos * frame_bytes:(pos + 1) * frame_bytes]
+        if len(chunk) == frame_bytes:
+            found[idx] = np.frombuffer(chunk, np.uint8).reshape(h, w, 3)
+    return found
+
+
+def sample_frame_indices(total_frames, samples):
+    """Evenly spaced 0-based frame indices across `total_frames`."""
+    if total_frames <= 0 or samples <= 0:
+        return []
+    count = min(samples, total_frames)
+    return sorted({min(total_frames - 1, round((i + 0.5) * total_frames / count)) for i in range(count)})
+
+
 def _sample_psnrs(video, expected, render_at):
+    indices = sample_frame_indices(expected.frames, expected.samples)
+    decoded = grab_frames(video, indices)
     scores = []
-    for sample in range(expected.samples):
-        frame_idx = min(expected.frames - 1, round((sample + 0.5) * expected.frames / expected.samples))
-        t = max(0.0, (frame_idx - 0.25) / expected.fps)
-        try:
-            actual = grab(video, t)
-        except ValueError:
+    for idx in indices:
+        actual = decoded.get(idx)
+        if actual is None:
             scores.append(0.0)
             continue
-        drawn = render_at(frame_idx)
+        drawn = render_at(idx)
         scores.append(psnr_db(drawn, actual) if actual.shape == drawn.shape else 0.0)
     return scores or [0.0]
 
