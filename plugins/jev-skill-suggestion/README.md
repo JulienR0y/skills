@@ -196,6 +196,9 @@ With a key set, the prompt text and every candidate skill's name and one-line de
   excerptChars:     number  SKILL.md characters each candidate brings (default 700)
   alwaysListed:     string  comma-separated names that stay in the listing
   neverSuggested:   string  comma-separated names never offered to the decision model
+  preferredPlugins: string  comma-separated plugin names whose skills rank higher and win
+                            rerank near-ties (within 0.1 `fits`); the gate is unchanged
+  preferBoost:      number  ranking multiplier for preferred skills (default 2, 1 = off)
   timeoutMs:        number  latency budget per request (default 800)
   logDecisions:     boolean log each decision (default true)
 ```

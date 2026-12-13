@@ -592,6 +592,61 @@ export interface PolicyConfig {
   gateThreshold: number
   /** The best `fits` under which the whole shortlist is dropped. */
   fitsThreshold: number
+  /** Plugins whose skills win near-ties in the second request. */
+  preferred?: ReadonlySet<string>
+}
+
+/**
+ * How far under the rerank winner's `fits` a preferred skill may be and
+ * still take its place.
+ */
+// ponytail: fixed margin; make it an option if 0.1 proves wrong in the logs.
+export const PREFER_MARGIN = 0.1
+
+/** Whether a skill comes from one of the preferred plugins (`plugin:skill`). */
+export function isPreferred(name: string, preferred: ReadonlySet<string>): boolean {
+  const colon = name.indexOf(':')
+  return colon > 0 && preferred.has(name.slice(0, colon))
+}
+
+/**
+ * The ranking with the preferred plugins' skills' probabilities multiplied by
+ * `boost` and re-sorted. Jev reads only the one-line descriptions, so a plugin
+ * whose descriptions are terse loses the ranking to a wordier rival; the boost
+ * gets it onto the shortlist. The gate is untouched, so a prompt that wants no
+ * skill still gets none. A boosted probability may pass 1: it orders, it is
+ * not a probability any more.
+ */
+export function preferPlugins(wide: Wide, preferred: ReadonlySet<string>, boost: number): Wide {
+  if (preferred.size === 0 || boost === 1) return wide
+  const ranked = wide.ranked.map((entry) =>
+    entry.probability !== null && isPreferred(entry.name, preferred)
+      ? { ...entry, probability: entry.probability * boost }
+      : entry,
+  )
+  ranked.sort((a, b) => (b.probability ?? 0) - (a.probability ?? 0))
+  return { ...wide, ranked }
+}
+
+/**
+ * The preferred shortlisted skill that should take the rerank winner's place:
+ * the best-fitting one within PREFER_MARGIN of the winner's `fits` and over
+ * the threshold, or null when the winner is preferred already or none is close.
+ */
+function preferredRival(rerank: Rerank, shortlist: readonly Skill[], config: PolicyConfig): string | null {
+  const preferred = config.preferred ?? new Set<string>()
+  const winnerFit = rerank.fits[rerank.winner]
+  if (preferred.size === 0 || winnerFit === undefined || isPreferred(rerank.winner, preferred)) return null
+  let rival: string | null = null
+  let rivalFit = Math.max(winnerFit - PREFER_MARGIN, config.fitsThreshold)
+  for (const skill of shortlist) {
+    const fit = rerank.fits[skill.name]
+    if (fit !== undefined && fit >= rivalFit && isPreferred(skill.name, preferred)) {
+      rival = skill.name
+      rivalFit = fit
+    }
+  }
+  return rival
 }
 
 /** The shortlist the second request reads: the top of the ranking, by name. */
@@ -655,10 +710,12 @@ export function decide(
       return { name: null, reason: `nothing fits, best ${best.toFixed(2)} < ${config.fitsThreshold}` }
     }
     if (shortlist.some((skill) => skill.name === rerank.winner)) {
-      const fit = rerank.fits[rerank.winner]
+      const rival = preferredRival(rerank, shortlist, config)
+      const name = rival ?? rerank.winner
+      const fit = rerank.fits[name]
       return {
-        name: rerank.winner,
-        reason: `rerank of ${shortlist.length}${fit === undefined ? '' : `, fits ${fit.toFixed(2)}`}`,
+        name,
+        reason: `rerank of ${shortlist.length}${rival ? `, preferred over ${rerank.winner}` : ''}${fit === undefined ? '' : `, fits ${fit.toFixed(2)}`}`,
       }
     }
     return { name: null, reason: `rerank named ${rerank.winner}, not on the shortlist` }

@@ -98,6 +98,7 @@ import {
   parseNames,
   passesGate,
   pluginFileCandidates,
+  preferPlugins,
   readRerank,
   readSkillSettings,
   modelInvocable,
@@ -175,10 +176,13 @@ export const register: Register = (on, options) => {
   const excerptChars = number('excerptChars', 700)
   const timeoutMs = number('timeoutMs', 800)
   const logDecisions = flag('logDecisions', true)
+  const preferred = parseNames(text('preferredPlugins', ''))
+  const preferBoost = number('preferBoost', 2)
   const policy: PolicyConfig = {
     shortlist: Math.max(1, Math.round(number('shortlist', 3))),
     gateThreshold: number('gateThreshold', 0.3),
     fitsThreshold: number('fitsThreshold', 0.3),
+    preferred,
   }
 
   // The names every skill_listing attachment carried so far. Once non-empty,
@@ -398,6 +402,8 @@ export const register: Register = (on, options) => {
       const ms = (await $.clock.now()) - startedAt
       $.ui.log(`[jev-skill-suggestion] jev: ${describeWide(wide, skills.length, ms)}`)
     }
+    // Logged as Jev answered; the boost only reorders what the shortlist takes.
+    if (wide) wide = preferPlugins(wide, preferred, preferBoost)
 
     // Request 2: re-read the shortlist with each skill's full text, and let
     // every candidate be rejected on its own.

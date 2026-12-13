@@ -124,6 +124,18 @@
       "description": "Comma-separated skill names the decision model is never offered; they stay reachable by typing /name",
       "default": ""
     },
+    "preferredPlugins": {
+      "type": "string",
+      "title": "Preferred plugins",
+      "description": "Comma-separated plugin names (e.g. mattpocock-skills,pstack) whose skills rank higher and win near-ties in the re-read; the needs-a-skill gate is unchanged",
+      "default": ""
+    },
+    "preferBoost": {
+      "type": "number",
+      "title": "Preferred boost",
+      "description": "Factor the ranking probability of a preferred plugin's skill is multiplied by (1 turns the boost off)",
+      "default": 2
+    },
     "timeoutMs": {
       "type": "number",
       "title": "Latency budget (ms)",
