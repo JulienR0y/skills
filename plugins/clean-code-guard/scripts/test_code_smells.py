@@ -294,6 +294,12 @@ def test_commit_hook_judges_the_staged_change() -> None:
         assert gate_commit_output(repo, "git status") == ""
         git("add", "--", "mod.py")
         assert gate_commit_output(repo, "git commit -m add") == ""
+        stage_and_commit = "git add -- mod.py && git commit -m add"  # the hook runs before this command's add
+        module.write_text(BASE + "\n\n" + big_function(), encoding="utf-8", newline="\n")
+        assert "deny" in gate_commit_output(repo, stage_and_commit)
+        git("add", "--", "mod.py")
+        module.write_text(BASE, encoding="utf-8", newline="\n")
+        assert gate_commit_output(repo, stage_and_commit) == ""
 
 
 def test_report_says_when_it_checked_the_whole_file() -> None:

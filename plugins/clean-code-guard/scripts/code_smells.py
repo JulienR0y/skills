@@ -24,6 +24,7 @@ import contextlib
 import io
 import json
 import re
+import shlex
 import subprocess
 import sys
 from collections import Counter
@@ -587,10 +588,18 @@ def diff(base: str) -> int:
     return report_changes(root, base, changed, gone, afters)
 
 
-def staged(root: Path) -> int:
-    """The staged change against HEAD, read from the index so an unstaged repair cannot hide a staged smell."""
+def staged(root: Path, adding: list[str]) -> int:
+    """The staged change against HEAD, read from the index so an unstaged repair cannot hide a staged smell.
+
+    `adding` names files the same command stages before it commits: they are judged as the working tree holds them.
+    """
     changed, gone = changed_files(root, "--cached", "HEAD")
     afters = {rel: text for rel, text in git_files(root, "", changed).items() if text is not None}
+    for rel in adding:
+        if (root / rel).is_file():
+            afters[rel] = (root / rel).read_text(encoding="utf-8", errors="replace")
+        if rel not in changed:
+            changed.append(rel)
     return report_changes(root, "HEAD", changed, gone, afters)
 
 
@@ -603,27 +612,41 @@ def report_changes(root: Path, base: str, changed: list[str], gone: list[str], a
 
 
 GIT_COMMIT = re.compile(r"\bgit\b[^;&|\n]*\bcommit\b")
+GIT_ADD = re.compile(r"\bgit\s+add\b([^;&|\n]*)")
 
 
-def committing_repo(data: dict) -> Path | None:
-    """The repository a shell `git commit` in this PreToolUse payload commits to, or None for any other command."""
-    command = str((data.get("tool_input") or {}).get("command", ""))
+def committing_repo(command: str, cwd: Path) -> Path | None:
+    """The repository a shell `git commit` in this command commits to, or None for any other command."""
     # ponytail: the hook's cwd; `cd x && git commit` and `git -C x commit` into another repository go unchecked
-    return git_root(Path(data.get("cwd") or ".").resolve()) if GIT_COMMIT.search(command) else None
+    return git_root(cwd) if GIT_COMMIT.search(command) else None
 
 
-def staged_problems(root: Path) -> str | None:
+def added_in(command: str, cwd: Path, root: Path) -> list[str]:
+    """Python files a `git add` in the same command stages, relative to the repository; the hook runs before it."""
+    found = []
+    for args in GIT_ADD.findall(command):
+        for word in shlex.split(args.replace("\\", "/")):
+            path = (cwd / word).resolve()
+            if word.endswith(".py") and path.is_relative_to(root):
+                found.append(path.relative_to(root).as_posix())
+    return found
+
+
+def staged_problems(root: Path, adding: list[str]) -> str | None:
     """The report on the staged change when it adds a problem, else None."""
     printed = io.StringIO()
     with contextlib.redirect_stdout(printed):
-        failed = staged(root)
+        failed = staged(root, adding)
     return printed.getvalue() if failed else None
 
 
 def gate_commit() -> int:
     """PreToolUse: deny a shell `git commit` whose staged Python adds a problem. Shell edits skip the edit hook."""
-    root = committing_repo(json.load(sys.stdin))
-    problems = staged_problems(root) if root else None
+    data = json.load(sys.stdin)
+    command = str((data.get("tool_input") or {}).get("command", ""))
+    cwd = Path(data.get("cwd") or ".").resolve()
+    root = committing_repo(command, cwd)
+    problems = staged_problems(root, added_in(command, cwd, root)) if root else None
     if problems:
         reason = (f"Clean Code / SOLID / DRY check on the staged Python before this commit:\n{problems}"
                   "Fix each problem or keep it with `# smell-ok: <reason>`, stage the fix, then commit again.")
