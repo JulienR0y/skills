@@ -45,13 +45,15 @@ class RuffMissing(Exception):
 def on_path() -> str | None:
     """`ruff` from an absolute PATH folder other than the current one. The hook runs inside the repository being
     edited, and on Windows Python before 3.12 `shutil.which` looks in the current folder first, so a `ruff` that
-    repository holds would run on every edit."""
+    repository holds would run on every edit. On Windows it tries each PATHEXT extension, as `shutil.which` does."""
     here = Path.cwd().resolve()
-    name = "ruff.exe" if os.name == "nt" else "ruff"
+    extensions = os.environ.get("PATHEXT", ".EXE;.CMD").split(os.pathsep) if os.name == "nt" else [""]
     for folder in os.environ.get("PATH", "").split(os.pathsep):
-        candidate = Path(folder) / name
-        if Path(folder).is_absolute() and Path(folder).resolve() != here and candidate.is_file():
-            return str(candidate)
+        if not Path(folder).is_absolute() or Path(folder).resolve() == here:
+            continue
+        for candidate in (Path(folder) / f"ruff{extension}" for extension in extensions):
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
     return None
 
 

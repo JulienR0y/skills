@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from unittest import mock
 
 import jev_review
 import ruff_rules
@@ -103,6 +104,16 @@ def test_missing_ruff_is_a_note_not_silence() -> None:
         done = subprocess.run([sys.executable, str(SCRIPT), "mod.py"], capture_output=True, text=True, cwd=outside_git,
                               encoding="utf-8", errors="replace", env={**os.environ, "PATH": no_ruff, "CLEAN_CODE_JEV": "0"})
         assert "found none" in done.stdout, done.stdout + done.stderr
+
+
+def test_ruff_is_found_under_any_command_extension() -> None:
+    """On Windows a Ruff installed by a package manager can be a `ruff.cmd` or `ruff.bat` shim, not `ruff.exe`."""
+    with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"PATH": folder}):
+        shim = Path(folder) / ("ruff.cmd" if os.name == "nt" else "ruff")
+        shim.write_text(f"echo ruff {ruff_rules.RUFF}\n", encoding="utf-8")
+        shim.chmod(0o755)
+        found = ruff_rules.on_path()
+        assert found and Path(found).samefile(shim), found
 
 
 def test_dispatch_smells() -> None:
