@@ -19,7 +19,6 @@ LIMIT = {
     "literal": 3, "elif": 5, "grow_lines": 10, "grow_ifs": 3, "grow_class": 40, "grow_file": 20,
     "small_growth": 100, "small_methods": 3, "window": 4, "window_lines": 6, "big_statement": 30, "report": 15,
 }
-LOG_CALLS = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log", "print", "emit"}
 SKIP_DIRS = {".git", ".venv", "venv", "env", "node_modules", "__pycache__", "build", "dist", ".tox",
              ".mypy_cache", ".pytest_cache", ".ruff_cache", "site-packages", ".worktrees", ".scratch"}
 FUNC = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -196,25 +195,6 @@ class TreeContext:
             p = self.parents.get(id(p))
 
 
-def is_broad(handler: ast.ExceptHandler) -> bool:
-    if handler.type is None:
-        return True
-    types = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
-    return any(ast.unparse(t).split(".")[-1] in ("Exception", "BaseException") for t in types)
-
-
-def is_log_call(node: ast.AST) -> bool:
-    if not isinstance(node, ast.Call):
-        return False
-    name = ast.unparse(node.func).split(".")[-1].lower()
-    return name in LOG_CALLS or "log" in name
-
-
-def swallows(handler: ast.ExceptHandler) -> bool:
-    body = ast.walk(ast.Module(body=handler.body, type_ignores=[]))
-    return not any(isinstance(x, ast.Raise) or is_log_call(x) for x in body)
-
-
 def catches_import_error(node: ast.AST) -> bool:
     if not isinstance(node, ast.Try):
         return False
@@ -253,10 +233,6 @@ def is_outer_condition(n: ast.AST, ctx: TreeContext) -> bool:
     return not isinstance(parent, ast.BoolOp) and not inside_not
 
 
-def detect_swallow(n: ast.AST, ctx: TreeContext) -> bool:
-    return isinstance(n, ast.ExceptHandler) and is_broad(n) and swallows(n)
-
-
 def detect_local_import(n: ast.AST, ctx: TreeContext) -> bool:
     if ctx.is_test or not isinstance(n, (ast.Import, ast.ImportFrom)):
         return False  # tests import inside functions by convention
@@ -271,21 +247,13 @@ def detect_elif(n: ast.AST, ctx: TreeContext) -> bool:
     return isinstance(n, ast.If) and id(n) not in ctx.elifs and chain_length(n) >= LIMIT["elif"]
 
 
-def detect_private(n: ast.AST, ctx: TreeContext) -> bool:
-    if not (ctx.is_test and isinstance(n, ast.Attribute)):
-        return False
-    on_self = isinstance(n.value, ast.Name) and n.value.id in ("self", "cls")
-    return n.attr.startswith("_") and not n.attr.startswith("__") and not on_self
-
-
 def detect_prose(n: ast.AST, ctx: TreeContext) -> bool:
     if not (ctx.is_test and isinstance(n, ast.Call) and ast.unparse(n.func).endswith("raises")):
         return False
     return any(k.arg == "match" and isinstance(k.value, ast.Constant) and " " in str(k.value.value) for k in n.keywords)
 
 
-DETECTORS = {"swallow": detect_swallow, "local_import": detect_local_import, "terms": detect_terms,
-             "elif": detect_elif, "private": detect_private, "prose": detect_prose}
+DETECTORS = {"local_import": detect_local_import, "terms": detect_terms, "elif": detect_elif, "prose": detect_prose}
 
 
 def line_smells(tree: ast.Module, is_test: bool) -> dict[str, list[int]]:

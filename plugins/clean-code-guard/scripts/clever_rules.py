@@ -17,13 +17,13 @@ from idiom_rules import COMPREHENSIONS, Idiom, call_name, produced_values, short
 FUNCTIONAL = {"map", "filter", "reduce", "starmap", "chain", "from_iterable", "accumulate", "groupby", "islice",
               "compress", "takewhile", "dropwhile", "filterfalse", "zip_longest", "product", "tee"}
 FUNCTIONAL_OWNERS = {"itertools", "functools", "chain", "itertools.chain"}
-TAGS = dict.fromkeys(("dense_comprehension", "nested_comprehension", "comprehension_ternary", "named_lambda",
+TAGS = dict.fromkeys(("dense_comprehension", "nested_comprehension", "comprehension_ternary",
                       "chained_calls"), "Too clever")
 # Kinds that inform without blocking. Measured on 2,513 files of local repositories: every one of 25 sampled
 # comprehensions with two `for` clauses (102 in all) needed a second read, but a choice or an inner sum() inside a
-# comprehension often reads fine (well under 90% of the samples were hard), and named lambdas (6) and chained
-# functional calls (3) were too few to prove 90%.
-NOTE_KINDS = {"nested_comprehension", "comprehension_ternary", "named_lambda", "chained_calls"}
+# comprehension often reads fine (well under 90% of the samples were hard), and chained functional calls (3)
+# were too few to prove 90%.
+NOTE_KINDS = {"nested_comprehension", "comprehension_ternary", "chained_calls"}
 
 
 def comprehensions_inside(node: ast.AST) -> list[ast.AST]:
@@ -59,21 +59,6 @@ def ternary_comprehensions(tree: ast.AST) -> Iterator[Idiom]:
                         "write the loop out.")
 
 
-def named_lambdas(tree: ast.AST) -> Iterator[Idiom]:
-    """`name = lambda ...`: a function without a name in tracebacks or a place for a docstring."""
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assign) and len(node.targets) == 1:
-            target = node.targets[0]
-        elif isinstance(node, ast.AnnAssign):
-            target = node.target
-        else:
-            continue
-        if isinstance(target, ast.Name) and isinstance(node.value, ast.Lambda):
-            args = ast.unparse(node.value.args)
-            yield Idiom("named_lambda", node.lineno, f"`{target.id} = lambda {args}: ...` keeps a function in a "
-                        f"variable. Write `def {target.id}({args}):` instead.")
-
-
 def is_functional(node: ast.AST) -> bool:
     """A call to `map`, `filter`, `itertools.chain` and the like, not to a method that shares the name."""
     if call_name(node) not in FUNCTIONAL:
@@ -97,4 +82,4 @@ def chained_calls(tree: ast.AST) -> Iterator[Idiom]:
                         "one expression. Write a comprehension, or a loop with named steps.")
 
 
-DETECTORS = (dense_comprehensions, ternary_comprehensions, named_lambdas, chained_calls)
+DETECTORS = (dense_comprehensions, ternary_comprehensions, chained_calls)

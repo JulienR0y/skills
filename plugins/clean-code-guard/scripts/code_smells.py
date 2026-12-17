@@ -35,6 +35,7 @@ import clever_rules
 import idiom_rules
 import jev_review
 import overbuilt_rules
+import ruff_rules
 from smell_rules import (LIMIT, Func, Scopes, classes, functions, git_root, is_test_path,
                          line_smells, literal_compares, oversized, parse, parse_functions, repo_index,
                          same_code, shapes, windows)
@@ -54,18 +55,14 @@ FIX = {
     "literal": "Make the values an Enum (or named constants), so a typo fails at once.",
     "elif": "If the branches pick values, use a dict from each case to its value; if each does real work, a dict "
             "from each case to its function.",
-    "swallow": "Catch the specific exception, or log its type and context before converting it.",
     "local_import": "Import at module top. If that creates a cycle, move the shared code down a layer.",
-    "private": "Test through the public API; private names lock today's layout in place.",
     "prose": "Assert on an error code or exception type; message text changes.",
 }
 GROWTH_FIX = "Put the new logic in its own named function instead of growing this one."
 LINE_SMELLS = {
-    "swallow": ("Errors", "This `except` catches everything and neither re-raises nor logs."),
     "local_import": ("DIP", "Import inside a function."),
     "terms": ("Clean Code", f"Condition with more than {LIMIT['terms']} and/or terms."),
     "elif": ("OCP", f"if/elif chain of {LIMIT['elif']} or more branches."),
-    "private": ("Tests", "Test reaches into a private name."),
     "prose": ("Tests", "`pytest.raises(match=...)` pins English message text."),
 }
 # attribute, finding kind, principle, noun, growth that counts as "made it worse"
@@ -95,6 +92,13 @@ def line_findings(tree: ast.Module | None, is_test: bool) -> list[LineFinding]:
     for kind, lines in line_smells(tree, is_test).items():
         found += [LineFinding(kind, line, *LINE_SMELLS[kind]) for line in lines]
     return found
+
+
+def ruff_findings(source: str | None, tree: ast.Module | None, rel: str, is_test: bool) -> list[LineFinding]:
+    """The rules Ruff checks for this plugin. Raises RuffMissing without the pinned Ruff."""
+    if source is None or tree is None:
+        return []
+    return [LineFinding(f.code, f.line, f.tag, f.text, f.note) for f in ruff_rules.findings(source, rel, is_test)]
 
 
 IDIOM_DETECTORS = idiom_rules.DETECTORS + clever_rules.DETECTORS
@@ -204,6 +208,7 @@ class Review:
 
     def __init__(self, before: str | None, after: str, rel: str, root: Path | None, ctx: DiffContext):
         self.rel = rel
+        self.before, self.after = before, after
         self.new_tree = parse(after)
         try:
             self.old_tree = parse(before) if before is not None else None
@@ -327,7 +332,14 @@ class Review:
                 self.add(self.newest(own), "literal", "OCP", f'"{value}" is now compared as a string {len(lines)} times in this file.')
 
     def review_line_smells(self) -> None:
-        self.report_added(line_findings(self.old_tree, self.is_test), line_findings(self.new_tree, self.is_test))
+        try:
+            old_ruff = ruff_findings(self.before, self.old_tree, self.rel, self.is_test)
+            new_ruff = ruff_findings(self.after, self.new_tree, self.rel, self.is_test)
+        except ruff_rules.RuffMissing as missing:
+            self.add(1, "ruff", "Setup", str(missing), note=True)
+            old_ruff = new_ruff = []
+        self.report_added(line_findings(self.old_tree, self.is_test) + old_ruff,
+                          line_findings(self.new_tree, self.is_test) + new_ruff)
 
     def review_idioms(self) -> None:
         """Code that takes a long path, reads in more than one pass, or builds machinery for one case; each message

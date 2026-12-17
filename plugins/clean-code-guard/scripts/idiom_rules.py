@@ -21,7 +21,7 @@ CONTAINERS = {"list", "set", "dict"}
 EMPTY_VALUES = {"[]": "list", "list()": "list", "set()": "set", "{}": "dict", "dict()": "dict",
                 "0": "number", "0.0": "number", "''": "str"}  # by their code, as ast.unparse writes it
 SHORT = 60
-TAGS = {"range_len": "Simpler", "loop_build": "Simpler", "loop_any": "Simpler", "bool_return": "Simpler",
+TAGS = {"range_len": "Simpler", "loop_build": "Simpler", "loop_any": "Simpler",
         "hand_count": "Simpler", "hand_group": "Simpler", "list_lookup": "Data structure",
         "unreachable": "Dead code", "unused": "Dead code"}
 # A loop that only grows a value: what it does, the one expression that builds it, and the shortcut when each
@@ -80,13 +80,6 @@ def returned_bool(stmt: ast.stmt | None) -> bool | None:
 
 def negate(cond: ast.expr) -> ast.expr:
     return cond.operand if isinstance(cond, ast.UnaryOp) and isinstance(cond.op, ast.Not) else ast.UnaryOp(ast.Not(), cond)
-
-
-def is_boolean(node: ast.expr) -> bool:
-    if isinstance(node, ast.BoolOp):
-        return all(is_boolean(v) for v in node.values)
-    name = call_name(node) or ""
-    return isinstance(node, (ast.Compare, ast.UnaryOp)) or name in BOOL_CALLS or name.startswith(("is_", "has_"))
 
 
 def blocks(tree: ast.AST) -> Iterator[list[ast.stmt]]:
@@ -295,28 +288,6 @@ def loop_searches(tree: ast.AST) -> Iterator[Idiom]:
                 yield Idiom("loop_any", loop.lineno, text)
 
 
-def bool_text(cond: ast.expr, value: bool) -> str:
-    """What `if cond: return value / return not value` returns, as one expression."""
-    if not value:
-        return ast.unparse(negate(cond))
-    return ast.unparse(cond) if is_boolean(cond) else f"bool({ast.unparse(cond)})"
-
-
-def bool_returns(tree: ast.AST) -> Iterator[Idiom]:
-    for stmts in blocks(tree):
-        for i, stmt in enumerate(stmts):
-            other = (stmt.orelse or stmts[i + 1:i + 2]) if isinstance(stmt, ast.If) and len(stmt.body) == 1 else []
-            first = returned_bool(stmt.body[0]) if other else None
-            if first is not None and len(other) == 1 and returned_bool(other[0]) == (not first):
-                yield Idiom("bool_return", stmt.lineno, f"`if {short(stmt.test)}: return {first}` then `return "
-                            f"{not first}` is one line: `return {bool_text(stmt.test, first)}`.")
-    for node in ast.walk(tree):
-        first = const_bool(node.body) if isinstance(node, ast.IfExp) else None
-        if first is not None and const_bool(node.orelse) == (not first):
-            yield Idiom("bool_return", node.lineno, f"`{first} if {short(node.test)} else {not first}` is "
-                        f"`{bool_text(node.test, first)}`.")
-
-
 # ---- data structure: lists searched in loops, dicts counted by hand ----------------------------
 
 def is_data_list(node: ast.expr | None) -> bool:
@@ -487,7 +458,7 @@ def unused_values(tree: ast.AST) -> Iterator[Idiom]:
                             "call alone if it has a side effect), or use the value where it was meant to go.")
 
 
-DETECTORS = (range_len_loops, loop_builds, loop_searches, bool_returns, list_lookups, hand_tallies, unreachable,
+DETECTORS = (range_len_loops, loop_builds, loop_searches, list_lookups, hand_tallies, unreachable,
              unused_values)
 
 

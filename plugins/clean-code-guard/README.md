@@ -41,7 +41,6 @@ message quotes the code it found and gives the direct version:
 | `range_len` | `for i in range(len(rows))` whose body only reads `rows[i]` | `for row in rows`, or `zip(xs, ys)` |
 | `loop_build` | `names = []` then a loop that only appends to `names` | `names = [r.name for r in rows if r.active]`, `sum(...)`, a dict or set comprehension |
 | `loop_any` | a loop that only returns `True` on the first match, then `return False` | `return any(...)` or `return all(...)` |
-| `bool_return` | `if c: return True` then `return False` | `return c` |
 | `list_lookup` | `x in seen` inside a loop, where `seen` is a list built before the loop | a set, or a dict keyed by what you look up |
 | `hand_count`, `hand_group` | `d[k] = d.get(k, 0) + 1`, or `if k not in d: d[k] = []` | `collections.Counter`, `collections.defaultdict(list)` |
 | `unreachable` | a statement after `return`, `raise`, `continue` or `break` | delete it, or move it above |
@@ -58,7 +57,6 @@ Layer 1 also reports code packed too densely to read in one pass:
 | `dense_comprehension` | `[c for row in grid for c in row]` | write the loops out | problem |
 | `nested_comprehension` | `{k: sum(r[k] for r in rows) for k in keys}` | name the inner part, or write the outer loop out | note |
 | `comprehension_ternary` | `[x if x > 0 else 0 for x in xs]` | name the choice in a small function | note |
-| `named_lambda` | `key = lambda p: p.name` | `def key(p):` | note |
 | `chained_calls` | `list(map(lambda u: u.name, users))`, `chain.from_iterable(map(f, xs))` | a comprehension or a loop with named steps | note |
 
 On 2,513 files of local repositories, every one of 25 sampled comprehensions with two `for` clauses (102 in all)
@@ -120,6 +118,7 @@ repository-wide search for re-implemented helpers runs only inside a repository.
 | `skills/clean-code-guard/SKILL.md` | Tells the agent the rules, the limits and how to answer a finding. |
 | `scripts/code_smells.py` | The checker: hook mode, `--commit-hook` mode, `--diff` mode, file mode and `--self-test`. |
 | `scripts/smell_rules.py` | The measurements behind layer 1. |
+| `scripts/ruff_rules.py` | Layer 1's rules that Ruff checks at least as well: it runs the pinned Ruff on the file. |
 | `scripts/idiom_rules.py` | Layer 1's long-path and dead-code patterns, each with the direct version. |
 | `scripts/clever_rules.py` | Layer 1's too-dense patterns: comprehensions, lambdas and chained calls that need a second read. |
 | `scripts/overbuilt_rules.py` | Layer 1's over-building patterns: an abstract base with one subclass, a default no call passes, a forwarder. |
@@ -130,7 +129,27 @@ repository-wide search for re-implemented helpers runs only inside a repository.
 | `scripts/test_code_smells.py` | Tests for the checker. |
 | `scripts/install_copilot.py` | Installs the checker as a user-level VS Code Copilot hook. |
 
-The scripts use only the Python standard library. They need Python 3.10 or later.
+The scripts use only the Python standard library. They need Python 3.10 or later, and Ruff 0.17.7 on `PATH`
+(`uv tool install ruff==0.17.7`), including for the Copilot install. Without it, every check says so in a note and
+the Ruff rules below are off.
+
+## Rules Ruff checks
+
+Where Ruff catches every case a rule of this plugin did, Ruff checks it. Ruff runs with `--isolated`, so a
+project's Ruff settings cannot switch these off, and only findings a change added are reported, as for every
+other rule:
+
+| Ruff | Was | Example |
+|---|---|---|
+| `BLE001`, `E722` | broad `except` | `except Exception: pass` |
+| `SIM103`, `SIM210`, `SIM211` | bool return | `if c: return True` then `return False`; `True if c else False` |
+| `E731` (note) | named lambda | `key = lambda p: p.name` |
+| `SLF001` (tests only) | private access in tests | `client._send()` |
+
+The other rules stay the plugin's own because Ruff misses cases they catch: keyword-only boolean flags
+(`FBT`), conditions in `while` and `return` (`PLR0916`), loops that build a sum or a dict (`PERF401`), searches
+that set a flag and `break` (`SIM110`), an unused `+=` (`F841`) and, for nesting, parameters and `if` count, that an
+oversized function grew. `PLC0415` also flags optional `try: import` blocks that the plugin allows on purpose.
 
 ## Install
 

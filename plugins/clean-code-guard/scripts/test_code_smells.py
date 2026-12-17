@@ -5,11 +5,13 @@ import dataclasses
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 
 import jev_review
+import ruff_rules
 import test_clever_rules
 import test_idiom_rules
 import test_jev_calibrate
@@ -60,7 +62,7 @@ def big_function() -> str:
 def test_new_function_smells() -> None:
     assert check(BASE, BASE, "pkg/mod.py", None) == []
     found = kinds(BASE, BASE + "\n\n" + big_function())
-    assert {"long", "ifs", "depth", "params", "flag", "terms", "nested", "swallow", "local_import"} <= found, found
+    assert {"long", "ifs", "depth", "params", "flag", "terms", "nested", "BLE001", "local_import"} <= found, found
     assert "long" not in kinds(BASE, BASE + "\n\n" + big_function().replace("debug=False):", "debug=False):  # smell-ok: table"))
     five = "def f(a, b, c, d, e):\n    return a and b and c and not (d and e)\n"
     assert "terms" not in kinds(BASE, BASE + five)  # five operands is the limit, `not` included
@@ -73,13 +75,29 @@ def test_moves_and_small_growth_stay_quiet() -> None:
     assert "long" not in kinds(eighty, eighty.replace("    return a\n", "    a += 1\n    a += 2\n    return a\n"))
     assert "long" in kinds(eighty, eighty.replace("    return a\n", "".join(f"    a -= {i}\n" for i in range(12)) + "    return a\n"))
     swallow = "def f(a):\n    try:\n        a()\n    except Exception:\n        pass\n"
-    assert "swallow" not in kinds(swallow, swallow.replace("pass", "a = None"))
+    assert "BLE001" not in kinds(swallow, swallow.replace("pass", "a = None"))
 
 
 def test_each_smell_a_change_adds_to_a_function_is_reported() -> None:
     one = "def f(a):\n    try:\n        a()\n    except Exception:\n        pass\n"
     three = one + "".join(f"    try:\n        a({n})\n    except Exception:\n        pass\n" for n in (1, 2))
-    assert sorted(f.line for f in check(one, three, "pkg/mod.py", None) if f.kind == "swallow") == [8, 12]
+    assert sorted(f.line for f in check(one, three, "pkg/mod.py", None) if f.kind == "BLE001") == [8, 12]
+
+
+def test_ruff_rules_join_layer_one() -> None:
+    assert "SIM210" in kinds(BASE, BASE + "\n\ndef truthy(c):\n    return True if c else False\n")
+    named = check(BASE, BASE + "\n\nkey = len\nshout = lambda p: p.upper()\n", "pkg/mod.py", None)
+    assert [(f.kind, f.note) for f in named] == [("E731", True)], named
+
+
+def test_missing_ruff_is_a_note_not_silence() -> None:
+    with tempfile.TemporaryDirectory() as outside_git:
+        module = Path(outside_git) / "mod.py"
+        module.write_text(BASE, encoding="utf-8", newline="\n")
+        no_ruff = os.pathsep.join(d for d in os.environ["PATH"].split(os.pathsep) if not shutil.which("ruff", path=d))
+        done = subprocess.run([sys.executable, str(SCRIPT), str(module)], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", env={**os.environ, "PATH": no_ruff, "CLEAN_CODE_JEV": "0"})
+        assert f"Ruff {ruff_rules.RUFF} is required" in done.stdout and done.returncode == 0, done.stdout
 
 
 def test_dispatch_smells() -> None:
@@ -106,7 +124,8 @@ def test_duplication() -> None:
 def test_test_file_and_container_smells() -> None:
     test_src = ('import pytest\n\ndef test_a(client):\n    client._send()\n'
                 '    with pytest.raises(ValueError, match="bad thing happened"):\n        client.send()\n')
-    assert {"private", "prose"} <= kinds("", test_src, "tests/test_x.py")
+    assert {"SLF001", "prose"} <= kinds("", test_src, "tests/test_x.py")
+    assert "SLF001" not in kinds("", test_src.replace("def test_a", "def a"), "pkg/client.py")  # tests only
     wide = "class Wide:\n" + "".join(f"    def m{i}(self):\n        return {i}\n" for i in range(21))
     assert "class" in kinds(BASE, BASE + wide)
     grown = check(BASE + wide, BASE + wide + "    def m99(self):\n        return 99\n", "pkg/mod.py", None)

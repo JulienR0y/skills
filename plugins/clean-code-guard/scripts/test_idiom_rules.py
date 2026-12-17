@@ -65,15 +65,6 @@ def test_rewrites_stay_readable_in_one_pass() -> None:
     assert [kinds(s) for s in (nested, both, choice, search, flag)] == [[]] * 5
 
 
-def test_if_that_returns_a_bool() -> None:
-    plain = "def f(a):\n    if a > 1:\n        return True\n    else:\n        return False\n"
-    assert found(plain) == [("bool_return", "`if a > 1: return True` then `return False` is one line: "
-                                            "`return a > 1`.")]
-    assert "`return not a.items`" in found("def f(a):\n    if a.items:\n        return False\n    return True\n")[0][1]
-    assert "`bool(a)`" in found("def f(a):\n    return True if a else False\n")[0][1]
-    assert kinds("def f(a):\n    if a:\n        return True\n    return None\n") == []
-
-
 def test_lists_searched_in_a_loop() -> None:
     lookup = ("def f(users, orders):\n    ids = [u.id for u in users]\n    for o in orders:\n"
               "        if o.user_id in ids:\n            yield o\n")
