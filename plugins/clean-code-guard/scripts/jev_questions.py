@@ -4,10 +4,8 @@ Each question is a yes/no judgment (a Noul) whose yes means the smell is there. 
 asked in the same request picks which kind of the smell it is, so the finding can name the specific fix. The Noul
 alone decides whether there is a finding; the Choice only words it. `covered_by` names the layer-1 kinds that
 already report the same thing with exact code, so a function they flag is not reported twice: a kind's own
-`covered_by` when Jev named the kind, the question's (all of them) when it was unsure. `yields_to` names
-more specific questions: when one of them fires on a function, this one stays quiet there. Code with dead logic,
-the wrong container or machinery for one case is also a longer path, and a broken docstring promise is usually a
-dead-logic bug; the specific finding is the one worth reading.
+`covered_by` when Jev named the kind, the question's (all of them) when it was unsure. Jev asks only what no rule
+can decide: longer paths and dead logic are left to the layer-1 rules and Ruff.
 
 The questions follow the rule of two: no abstraction, injected dependency or handler table until a second real case
 exists. `dip` asks for a second implementation in view (or the clock or randomness in a decision), `ocp` for three
@@ -40,7 +38,6 @@ class Question:
     kinds: dict[str, Kind] = field(default_factory=dict)
     kind_instructions: str = ""
     covered_by: tuple[str, ...] = ()
-    yields_to: tuple[str, ...] = ()
 
 
 QUESTIONS = {
@@ -96,8 +93,7 @@ QUESTIONS = {
         "else, more (such as a getter that writes or deletes), less, or returns something different.",
         "The name and docstring describe what the body does, even if briefly.",
         "does something that its name or docstring does not say",
-        "Rename it for what it does, or change the body to do what the name and docstring promise.",
-        yields_to=("dead_logic",)),
+        "Rename it for what it does, or change the body to do what the name and docstring promise."),
     "structure": Question(
         "Jev/Data structure", "The function in `source` keeps data that it reuses or that crosses its boundary in a "
         "structure that does not fit how the data is used.",
@@ -132,65 +128,5 @@ QUESTIONS = {
         },
         kind_instructions="Which data-structure problem does the function in `source` have, if it has one?",
         covered_by=("list_lookup",)),
-    "simpler": Question(
-        "Jev/Simpler", "The function in `source` takes a longer path to its result than Python needs.",
-        "With the same kinds of containers, a clearly shorter direct version exists: a builtin, a comprehension or "
-        "a standard-library function (sum, any, all, max, sorted, enumerate, zip, dict.get, str methods, Counter, "
-        "defaultdict, itertools...) already does what a hand-written loop here does, or the function has needless "
-        "steps, flags, temporary variables, type conversions or wrapper layers.",
-        "It is about as direct as its job allows with the containers it uses, and it already uses the builtins and "
-        "library functions that fit. Swapping a list for a set or dict, parallel lists for records, or text for "
-        "json or pathlib is a separate question about data structure, not this one.",
-        "takes a longer path than Python needs",
-        "Write the direct version, with the builtin or library function that already does this.",
-        kinds={
-            "builtin": Kind("A builtin or a comprehension (sum, any, all, min, max, sorted, enumerate, zip, "
-                            "reversed, a list or dict comprehension) does what a hand-written loop does.",
-                            "re-implements a builtin or a comprehension with a hand-written loop",
-                            "Replace the loop with the builtin or comprehension that does it: sum, any, all, min, "
-                            "max, sorted, enumerate, zip, or [... for ...], when it keeps one `for` and one plain "
-                            "condition; otherwise the loop reads better.",
-                            ("range_len", "loop_build", "loop_any")),
-            "stdlib": Kind("A standard-library tool (Counter or defaultdict for tallies and groups, itertools, "
-                           "functools, os.path, textwrap, datetime, shutil...) does what the code does by hand.",
-                           "re-implements something the standard library already does",
-                           "Call the standard-library function that does this instead of re-implementing it.",
-                           ("hand_count", "hand_group")),
-            "detour": Kind("It takes extra steps: temporary variables, flags, type conversions or repeated work that "
-                           "one direct expression avoids.",
-                           "takes extra steps that one direct expression avoids",
-                           "Drop the temporary variables, flags and conversions, and return the expression itself.",
-                           ("SIM103", "SIM210", "SIM211")),
-            "layer": Kind("It forwards to other code through a helper, class, parameter or option that adds nothing.",
-                          "adds a layer that only forwards to other code",
-                          "Remove the layer and call the code it wraps directly."),
-        },
-        kind_instructions="In what way does the function in `source` take a longer path than needed, if it does?",
-        covered_by=("range_len", "loop_build", "loop_any", "SIM103", "SIM210", "SIM211", "hand_count", "hand_group"),
-        yields_to=("structure", "dead_logic", "overbuilt")),
-    "dead_logic": Question(
-        "Jev/Dead logic", "Some logic in the function in `source` can never have an effect.",
-        "It has a branch or condition that can never be true, or is always true, given the code before it; "
-        "branches that contradict or undo each other; a check repeated after it was already settled; a value "
-        "computed and then overwritten or never used; or a call whose result is thrown away although the call does "
-        "nothing else, such as `name.strip()` on its own line.",
-        "Every branch can run and every value it computes is used.",
-        "has logic that can never have an effect",
-        "Delete the logic that does nothing, or fix it so it does what was meant.",
-        kinds={
-            "check_never_matters": Kind(
-                "A condition or check whose answer is already settled by the code before it: it can never be true, "
-                "is always true, or repeats an earlier check.",
-                "has a check or branch whose outcome is already settled, so it can never matter",
-                "Delete the check or branch that cannot matter, or fix its condition if it was meant to test "
-                "something else.", ("unreachable",)),
-            "work_thrown_away": Kind(
-                "A step whose result is thrown away, overwritten or undone before anything uses it, such as "
-                "`s.strip()` on its own line, a value replaced before it is read, or a change reversed later.",
-                "does work whose result is thrown away, overwritten or undone",
-                "Use the result where it was meant to go (assign calls such as `s.strip()`), or delete the step "
-                "that is thrown away or undone.", ("unused",)),
-        },
-        kind_instructions="What kind of logic with no effect does the function in `source` have, if it has some?",
-        covered_by=("unreachable", "unused")),
+
 }

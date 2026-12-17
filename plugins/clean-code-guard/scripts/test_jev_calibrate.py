@@ -53,14 +53,6 @@ def test_held_out_functions_confirm_or_demote_a_gate() -> None:
         jev_calibrate.HOLDOUTS["holdout.txt"] -= {"ocp"}
 
 
-def test_a_question_is_measured_only_where_it_would_be_reported() -> None:
-    gates = {"dead_logic": {"note": 0.6, "block": 0.7}}
-    answers = {"simpler": 0.95, "dead_logic": 0.9}
-    assert jev_calibrate.yields_here(answers, "simpler", gates)
-    assert not jev_calibrate.yields_here({**answers, "dead_logic": 0.2}, "simpler", gates)
-    assert not jev_calibrate.yields_here(answers, "ocp", gates)
-
-
 def test_every_question_has_a_calibrated_gate() -> None:
     calibration = json.loads(jev_review.CALIBRATION.read_text(encoding="utf-8"))
     assert set(calibration["gates"]) == set(QUESTIONS), "run jev_calibrate.py run after changing the questions"

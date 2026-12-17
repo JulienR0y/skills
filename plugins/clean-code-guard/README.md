@@ -80,7 +80,7 @@ on the same 2,513 files, the 13 unvaried defaults found were all options nobody 
 was real, but no kind reached the 15 hits a block needs.
 
 Layer 2 runs when you have a TypeSafe API key. It sends each new or changed function to TypeSafe's Jev model and
-asks eight yes/no questions about what a syntax tree cannot judge:
+asks six yes/no questions about what a syntax tree cannot judge:
 
 | Question | Yes means |
 |---|---|
@@ -90,10 +90,8 @@ asks eight yes/no questions about what a syntax tree cannot judge:
 | `overbuilt` | it builds machinery that serves one case: a handler table, registry or factory with one entry, a class or closure built for one call, a loop over one step, options for values that never vary, a function that only forwards |
 | `misleading` | its name or docstring says something its body does not do |
 | `structure` | data it reuses or that crosses its boundary sits in a structure that does not fit: a list searched in a loop, parallel lists, JSON, SQL or paths built from strings and returned or run, a dict or tuple passed in or returned as a record. A local one-off is a no. |
-| `simpler` | it takes a longer path than Python needs: a hand-written builtin, comprehension or library function (counting by hand instead of `Counter`), extra steps, a layer that only forwards |
-| `dead_logic` | some of its logic can never have an effect: a check whose answer is already settled (a branch that cannot run, a check repeated), or work thrown away, overwritten or undone |
 
-For `structure`, `simpler` and `dead_logic`, the same request asks Jev which kind of problem it is, so the finding
+For `structure`, the same request asks Jev which kind of problem it is, so the finding
 names the specific fix, for example "`load_rows` keeps parallel lists in step by index (Jev 0.93). Keep one list of
 records (a dataclass or tuple per item) and loop over it." When Jev is unsure of the kind, the finding gives the
 question's general fix. When a layer-1 rule already names the exact code for the same problem in that function, the
@@ -252,18 +250,19 @@ current thresholds, measured on 575 labelled functions:
 | `overbuilt` | none | 0.7 | 28 hits, 100%, 93% | 9 hits, 100% |
 | `srp` | 0.7 | 0.8 | 22 hits, 100%, 58% | 6 hits, 100% |
 | `misleading` | 0.7 | none | notes only: 30 hits, 97%, 91% at 0.7 | 8 hits, 88% |
-| `simpler` | 0.8 | none | notes only: 31 hits, 97%, 77% at 0.8 | 13 hits, 85% |
 | `structure` | 0.7 | none | notes only: 32 hits, 84%, 73% at 0.7 | 7 hits, 100% |
-| `dead_logic` | 0.7 | none | notes only: 33 hits, 94%, 97% at 0.7 | 11 hits, 82% |
 
 `overbuilt` gives no notes below 0.7: at 0.5 only 10 of 15 held-out hits were right. `structure` reached 100% at
-0.85 on the development set, but with 14 hits, one short of the 15 a problem needs. `dead_logic`, `misleading` and
-`simpler` were confirmed on `holdout.txt` alone, but the newer held-out file brought each below 90% at its problem
-threshold, so they now give notes only. For `dead_logic` that was a false positive at 0.79 (a guard on a row count
-that a database driver can report as -1); for `misleading` and `simpler`, false positives such as a docstring Jev
-read as promising bytes and a per-branch variable it read as a detour. `scripts/jev_calibration.json` holds the full
-tables, with a 95% lower bound for each precision and how often Jev named the right kind (structure 53 of 54,
-simpler 32 of 36, dead logic 41 of 41 when it was confident).
+0.85 on the development set, but with 14 hits, one short of the 15 a problem needs. `misleading` was
+confirmed on `holdout.txt` alone, but the newer held-out file brought it below 90% at its problem threshold, so it
+gives notes only: false positives such as a docstring Jev read as promising bytes. `scripts/jev_calibration.json`
+holds the full tables, with a 95% lower bound for each precision and how often Jev named the right kind (structure
+53 of 54 when it was confident).
+
+Jev no longer asks `simpler` (a longer path than Python needs) or `dead_logic` (logic with no effect): the layer-1
+rules and Ruff name those with the exact code, so Jev asks only what no rule can decide. Their labels stay in the
+fixtures, where those functions are still examples for the other questions. `misleading` used to stay quiet where
+`dead_logic` fired; it now reports on its own.
 
 The labelled functions are in `calibration/*.txt`. Each one is written for calibration, labelled yes or no on every
 question, with the reason on its `why:` line. The held-out files are labelled before any Jev answer for them is seen
@@ -296,10 +295,6 @@ choice: a problem threshold stays only if at least 5 held-out functions reach it
 and a note threshold goes if at least 5 reach it and fewer than 80% are right. A problem threshold the held-out set
 does not confirm still informs: it becomes the note threshold when no note is left and its held-out precision
 clears 80%.
-
-`simpler` and `misleading` are measured, and reported, only where the more specific questions they yield to stay
-quiet: code with dead logic, the wrong container or machinery for one case is also a longer path, and a broken
-docstring promise is usually a dead-logic bug.
 
 `label` works offline and adds functions from a repository you know, labelled from measured facts: SRP when a
 function has 150 or more lines and 15 or more `if` statements, OCP when it compares the same string 3 or more times,

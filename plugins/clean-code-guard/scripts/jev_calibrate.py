@@ -15,8 +15,6 @@ For each question, over every labelled function:
   right and it has at least MIN_HITS hits;
 - it gives notes from the lowest threshold where at least NOTE_PRECISION of at least MIN_HITS hits are right;
 - with neither, it stays silent.
-A question that yields to others (see jev_questions.py) is measured only on functions where those stay quiet,
-since that is the only place the hook reports it.
 
 Thresholds are chosen on every fixture file except the HOLDOUTS, whose labels were written before any Jev answer
 for them was seen. The held-out functions then check the choice, each question only on the held-out files written
@@ -74,6 +72,11 @@ IO_CALLS = {"open", "read_text", "write_text", "read_bytes", "write_bytes", "url
 
 # ---- fixtures ----------------------------------------------------------------------------------
 
+# Questions Jev no longer asks: their fixture labels stay, since those functions are still examples for the other
+# questions, and the README records why each was retired.
+RETIRED = {"simpler", "dead_logic"}
+
+
 def parse_fixture(block: str, file: str) -> dict:
     """One `### name` block: a `yes:` line (questions, each with an optional kind), a `why:` line, then the code."""
     head, _, code = block.partition("\n\n")
@@ -82,7 +85,7 @@ def parse_fixture(block: str, file: str) -> dict:
     yes = {} if meta["yes"].strip() == "none" else dict(YES.findall(meta["yes"]))
     return {"file": file, "function": name.strip(), "source": code.strip("\n"), "why": meta["why"],
             "labels": {q: q in yes for q in QUESTIONS}, "kinds": {q: kind for q, kind in yes.items() if kind},
-            "unknown": sorted(yes.keys() - QUESTIONS.keys())}
+            "unknown": sorted(yes.keys() - QUESTIONS.keys() - RETIRED)}
 
 
 def read_fixtures() -> list[dict]:
@@ -245,18 +248,11 @@ def kind_accuracy(items: list[dict], answers: list[dict], question: str) -> dict
             "right_overall": sum(want == got["choice"] for want, got in pairs)}
 
 
-def yields_here(answers: dict, question: str, gates: dict[str, dict]) -> bool:
-    """A question `question` yields to fires on these answers, so the hook would not report `question`."""
-    levels = [(y, jev_review.lowest_level(gates[y])) for y in QUESTIONS[question].yields_to if y in gates]
-    return any(level is not None and answers.get(y, 0.0) >= level for y, level in levels)
-
-
 def choose_gates(items: list[dict], answers: list[dict]) -> tuple[dict, dict, dict]:
     """Evidence and gates per question, plus how many functions each was measured on."""
     evidence, gates, measured = {}, {}, {}
-    for q in sorted(QUESTIONS, key=lambda name: bool(QUESTIONS[name].yields_to)):  # the specific ones first
-        rows = [(a[q], i["labels"][q]) for i, a in zip(items, answers)
-                if q in a and q in i["labels"] and not yields_here(a, q, gates)]
+    for q in QUESTIONS:
+        rows = [(a[q], i["labels"][q]) for i, a in zip(items, answers) if q in a and q in i["labels"]]
         if rows:
             evidence[q] = precision_table(rows)
             gates[q] = {"note": lowest(evidence[q], NOTE_PRECISION), "block": lowest(evidence[q], BLOCK_PRECISION, MIN_BLOCK)}
@@ -281,7 +277,7 @@ def confirm(items: list[dict], answers: list[dict], gates: dict[str, dict]) -> d
     report = {}
     for q, gate in gates.items():
         rows = [(a[q], i["labels"][q]) for i, a in zip(items, answers)
-                if q in a and labelled_for(i, q) and not yields_here(a, q, gates)]
+                if q in a and labelled_for(i, q)]
         table = precision_table(rows)
         seen = {level: table[str(gate[level])] for level in ("note", "block") if gate[level] is not None}
         block = seen.get("block")

@@ -182,7 +182,7 @@ def judge(candidate: Candidate, cache: AnswerCache, limits: dict[str, dict]) -> 
     old = cache.ask(candidate.old_source, candidate.qualname) if candidate.old_source else {}
     fired = firing(new, limits)
     verdicts = []
-    for name in fired - {q for q in fired if fired & set(QUESTIONS[q].yields_to)}:
+    for name in fired:
         gate, p, before = limits[name], new[name], (old or {}).get(name, 0.0)
         level = next(t for t in (gate["block"], gate["note"]) if t is not None and p >= t)  # it fired, so one is met
         if before < level:  # ratchet: only a function that crossed the line in this change
