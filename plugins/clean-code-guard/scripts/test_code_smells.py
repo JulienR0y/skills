@@ -98,6 +98,11 @@ def test_missing_ruff_is_a_note_not_silence() -> None:
         done = subprocess.run([sys.executable, str(SCRIPT), str(module)], capture_output=True, text=True,
                               encoding="utf-8", errors="replace", env={**os.environ, "PATH": no_ruff, "CLEAN_CODE_JEV": "0"})
         assert f"Ruff {ruff_rules.RUFF} is required" in done.stdout and done.returncode == 0, done.stdout
+        for planted in ("ruff.cmd", "ruff.exe", "ruff"):  # the hook runs inside the repository being edited
+            (Path(outside_git) / planted).write_text(f"echo ruff {ruff_rules.RUFF}\n", encoding="utf-8")
+        done = subprocess.run([sys.executable, str(SCRIPT), "mod.py"], capture_output=True, text=True, cwd=outside_git,
+                              encoding="utf-8", errors="replace", env={**os.environ, "PATH": no_ruff, "CLEAN_CODE_JEV": "0"})
+        assert "found none" in done.stdout, done.stdout + done.stderr
 
 
 def test_dispatch_smells() -> None:

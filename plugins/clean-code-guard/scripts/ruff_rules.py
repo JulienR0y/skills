@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import functools
 import json
-import shutil
+import os
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 
 RUFF = "0.17.7"
 INSTALL = f"uv tool install ruff=={RUFF}"
@@ -41,9 +42,22 @@ class RuffMissing(Exception):
     """Ruff is not on PATH, or is another version than the rules were checked against."""
 
 
+def on_path() -> str | None:
+    """`ruff` from an absolute PATH folder other than the current one. The hook runs inside the repository being
+    edited, and on Windows Python before 3.12 `shutil.which` looks in the current folder first, so a `ruff` that
+    repository holds would run on every edit."""
+    here = Path.cwd().resolve()
+    name = "ruff.exe" if os.name == "nt" else "ruff"
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        candidate = Path(folder) / name
+        if Path(folder).is_absolute() and Path(folder).resolve() != here and candidate.is_file():
+            return str(candidate)
+    return None
+
+
 @functools.cache
 def ruff() -> str:
-    path = shutil.which("ruff")
+    path = on_path()
     found = subprocess.run([path, "--version"], capture_output=True, text=True).stdout.strip() if path else "none"
     if path is None or found != f"ruff {RUFF}":
         raise RuffMissing(f"Ruff {RUFF} is required for {len(RULES) + len(TEST_RULES)} checks, found {found}. "
