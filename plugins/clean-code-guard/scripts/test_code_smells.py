@@ -269,6 +269,33 @@ def test_hook_judges_an_edit_on_what_it_added() -> None:
             assert "1 problem(s) this change introduced" in json.loads(hooked.stdout)["reason"], tool
 
 
+def gate_commit_output(repo: str, command: str) -> str:
+    payload = {"tool_name": "Bash", "cwd": repo, "tool_input": {"command": command}}
+    return run_script("--commit-hook", stdin=json.dumps(payload)).stdout
+
+
+def test_commit_hook_judges_the_staged_change() -> None:
+    with tempfile.TemporaryDirectory() as repo:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+        def git(*args: str) -> None:
+            subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True, env=env)
+
+        module = Path(repo) / "mod.py"
+        module.write_text(BASE, encoding="utf-8", newline="\n")
+        git("init", "-q")
+        git("add", "--", "mod.py")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
+        module.write_text(BASE + "\n\n" + big_function(), encoding="utf-8", newline="\n")
+        git("add", "--", "mod.py")
+        module.write_text(BASE, encoding="utf-8", newline="\n")  # an unstaged repair leaves the smell staged
+        denied = json.loads(gate_commit_output(repo, "git commit -m add"))["hookSpecificOutput"]
+        assert denied["permissionDecision"] == "deny" and "mod.py" in denied["permissionDecisionReason"], denied
+        assert gate_commit_output(repo, "git status") == ""
+        git("add", "--", "mod.py")
+        assert gate_commit_output(repo, "git commit -m add") == ""
+
+
 def test_report_says_when_it_checked_the_whole_file() -> None:
     with tempfile.TemporaryDirectory() as outside_git:
         smelly = Path(outside_git) / "scratch.py"

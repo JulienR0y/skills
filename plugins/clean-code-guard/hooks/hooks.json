@@ -1,6 +1,25 @@
 {
-  "description": "Check each Python file an agent writes or edits for smells the change introduced.",
+  "description": "Check each Python file an agent writes or edits, and each shell commit's staged Python, for smells the change introduced.",
   "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/code_smells.py\" --commit-hook",
+            "if": "Bash(*git*commit*)",
+            "timeout": 60
+          },
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/code_smells.py\" --commit-hook",
+            "if": "PowerShell(*git*commit*)",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "Write|Edit|MultiEdit|apply_patch|edit|create|write|str_replace_editor",

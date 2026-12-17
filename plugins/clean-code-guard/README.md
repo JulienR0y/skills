@@ -116,9 +116,9 @@ repository-wide search for re-implemented helpers runs only inside a repository.
 
 | File | What it does |
 |---|---|
-| `hooks/hooks.json` | Runs the checker after each file edit in Claude Code, Codex and the Copilot CLI. |
+| `hooks/hooks.json` | Runs the checker after each file edit in Claude Code, Codex and the Copilot CLI, and in Claude Code before each shell `git commit` on the staged Python, so edits made through the shell are checked too. |
 | `skills/clean-code-guard/SKILL.md` | Tells the agent the rules, the limits and how to answer a finding. |
-| `scripts/code_smells.py` | The checker: hook mode, `--diff` mode, file mode and `--self-test`. |
+| `scripts/code_smells.py` | The checker: hook mode, `--commit-hook` mode, `--diff` mode, file mode and `--self-test`. |
 | `scripts/smell_rules.py` | The measurements behind layer 1. |
 | `scripts/idiom_rules.py` | Layer 1's long-path and dead-code patterns, each with the direct version. |
 | `scripts/clever_rules.py` | Layer 1's too-dense patterns: comprehensions, lambdas and chained calls that need a second read. |

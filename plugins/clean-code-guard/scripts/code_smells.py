@@ -5,6 +5,8 @@ It reports only what a change introduced or made worse. Old smells the change le
 and moved or renamed code is recognised by its shape, so a refactor is judged on what it adds.
 
   python code_smells.py --hook          PostToolUse hook for Claude Code, Codex and Copilot (hook JSON on stdin)
+  python code_smells.py --commit-hook   PreToolUse hook for Claude Code: denies a shell `git commit` whose
+                                        staged Python adds a problem (hook JSON on stdin)
   python code_smells.py --diff [BASE]   changed .py files in the current repo against BASE (default HEAD);
                                         exits 1 when it finds a problem to fix
   python code_smells.py FILE...         whole .py files at any path, in a repository or not; every smell
@@ -18,6 +20,8 @@ addition to something already oversized: reported, not blocking). Keep a problem
 from __future__ import annotations
 
 import ast
+import contextlib
+import io
 import json
 import re
 import subprocess
@@ -548,16 +552,15 @@ def hook_output(message: str, blocking: bool) -> dict:
             "additionalContext": message}
 
 
-def changed_files(root: Path, base: str) -> tuple[list[str], list[str]]:
-    """Python files changed against `base` (including untracked ones) and files that left."""
+def changed_files(root: Path, *revs: str) -> tuple[list[str], list[str]]:
+    """Python files `git diff revs` shows changed, and files that left."""
     changed, gone = [], []
-    for row in (git(root, "diff", "--name-status", "-M", base, "--", "*.py") or "").splitlines():
+    for row in (git(root, "diff", "--name-status", "-M", *revs, "--", "*.py") or "").splitlines():
         parts = row.split("\t")
         if parts[0].startswith(("R", "D")):
             gone.append(parts[1])
         if not parts[0].startswith("D") and len(parts) > 1:
             changed.append(parts[-1])
-    changed += (git(root, "ls-files", "--others", "--exclude-standard", "--", "*.py") or "").splitlines()
     return changed, gone
 
 
@@ -579,12 +582,54 @@ def diff(base: str) -> int:
         print("Not inside a git repository.", file=sys.stderr)
         return 2
     changed, gone = changed_files(root, base)
-    befores = git_files(root, base, changed + gone)
+    changed += (git(root, "ls-files", "--others", "--exclude-standard", "--", "*.py") or "").splitlines()
     afters = {rel: (root / rel).read_text(encoding="utf-8", errors="replace") for rel in changed if (root / rel).is_file()}
+    return report_changes(root, base, changed, gone, afters)
+
+
+def staged(root: Path) -> int:
+    """The staged change against HEAD, read from the index so an unstaged repair cannot hide a staged smell."""
+    changed, gone = changed_files(root, "--cached", "HEAD")
+    afters = {rel: text for rel, text in git_files(root, "", changed).items() if text is not None}
+    return report_changes(root, "HEAD", changed, gone, afters)
+
+
+def report_changes(root: Path, base: str, changed: list[str], gone: list[str], afters: dict[str, str]) -> int:
+    befores = git_files(root, base, changed + gone)
     ctx = diff_context(befores, afters, changed)
     problems = sum(check_and_report(befores.get(rel), after, rel, root, ctx) for rel, after in afters.items())
     print(f"{problems} problem(s) to fix in {len(afters)} changed Python file(s) against {base}.")
     return 1 if problems else 0
+
+
+GIT_COMMIT = re.compile(r"\bgit\b[^;&|\n]*\bcommit\b")
+
+
+def committing_repo(data: dict) -> Path | None:
+    """The repository a shell `git commit` in this PreToolUse payload commits to, or None for any other command."""
+    command = str((data.get("tool_input") or {}).get("command", ""))
+    # ponytail: the hook's cwd; `cd x && git commit` and `git -C x commit` into another repository go unchecked
+    return git_root(Path(data.get("cwd") or ".").resolve()) if GIT_COMMIT.search(command) else None
+
+
+def staged_problems(root: Path) -> str | None:
+    """The report on the staged change when it adds a problem, else None."""
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        failed = staged(root)
+    return printed.getvalue() if failed else None
+
+
+def gate_commit() -> int:
+    """PreToolUse: deny a shell `git commit` whose staged Python adds a problem. Shell edits skip the edit hook."""
+    root = committing_repo(json.load(sys.stdin))
+    problems = staged_problems(root) if root else None
+    if problems:
+        reason = (f"Clean Code / SOLID / DRY check on the staged Python before this commit:\n{problems}"
+                  "Fix each problem or keep it with `# smell-ok: <reason>`, stage the fix, then commit again.")
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                                 "permissionDecisionReason": reason}}))
+    return 0
 
 
 def check_files(names: list[str]) -> int:
@@ -610,6 +655,12 @@ def main(argv: list[str]) -> int:
             return hook()
         except Exception as exc:  # smell-ok: a broken checker must never block an edit
             print(f"code_smells hook skipped: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return 0
+    if argv[:1] == ["--commit-hook"]:
+        try:
+            return gate_commit()
+        except Exception as exc:  # smell-ok: a broken checker must never block a commit
+            print(f"code_smells commit hook skipped: {type(exc).__name__}: {exc}", file=sys.stderr)
             return 0
     if argv[:1] == ["--diff"]:
         return diff(argv[1] if len(argv) > 1 else "HEAD")
